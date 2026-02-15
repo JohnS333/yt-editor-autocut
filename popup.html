@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>YouTube Auto-Cutter Settings</title>
+  <style>
+    body {
+      width: 320px;
+      padding: 15px;
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      background: linear-gradient(135deg, #1a1a1a 0%, #2d2d2d 100%);
+      color: #ffffff;
+      margin: 0;
+    }
+    
+    h1 {
+      font-size: 18px;
+      margin: 0 0 15px 0;
+      color: #3ea6ff;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    
+    .setting-group {
+      margin-bottom: 15px;
+      background: rgba(255, 255, 255, 0.05);
+      padding: 12px;
+      border-radius: 8px;
+      border: 1px solid rgba(62, 166, 255, 0.2);
+    }
+    
+    label {
+      display: block;
+      margin-bottom: 5px;
+      font-size: 12px;
+      color: #aaa;
+      font-weight: 500;
+    }
+    
+    input[type="number"] {
+      width: 100%;
+      padding: 8px;
+      background: #181818;
+      border: 1px solid #3ea6ff;
+      color: #fff;
+      border-radius: 4px;
+      font-size: 14px;
+      box-sizing: border-box;
+    }
+    
+    input[type="number"]:focus {
+      outline: none;
+      border-color: #5cb8ff;
+      box-shadow: 0 0 0 2px rgba(62, 166, 255, 0.2);
+    }
+    
+    .button-group {
+      display: flex;
+      gap: 8px;
+      margin-top: 15px;
+    }
+    
+    button {
+      flex: 1;
+      padding: 10px;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+      font-weight: bold;
+      font-size: 13px;
+      transition: all 0.2s;
+    }
+    
+    .save-btn {
+      background: #3ea6ff;
+      color: #fff;
+    }
+    
+    .save-btn:hover {
+      background: #5cb8ff;
+    }
+    
+    .reset-btn {
+      background: #444;
+      color: #fff;
+    }
+    
+    .reset-btn:hover {
+      background: #555;
+    }
+    
+    .status {
+      margin-top: 10px;
+      padding: 8px;
+      border-radius: 4px;
+      font-size: 12px;
+      text-align: center;
+      display: none;
+    }
+    
+    .status.success {
+      background: rgba(46, 160, 67, 0.2);
+      color: #4caf50;
+      border: 1px solid #4caf50;
+    }
+    
+    .info-section {
+      margin-top: 15px;
+      padding: 10px;
+      background: rgba(62, 166, 255, 0.1);
+      border-radius: 6px;
+      font-size: 11px;
+      color: #aaa;
+      line-height: 1.5;
+    }
+    
+    .info-section strong {
+      color: #3ea6ff;
+    }
+    
+    .help-text {
+      font-size: 10px;
+      color: #888;
+      margin-top: 3px;
+    }
+  </style>
+</head>
+<body>
+  <h1>
+    <span>🎬</span>
+    <span>Auto-Cutter Settings</span>
+  </h1>
+  
+  <div class="setting-group">
+    <label for="volumeThreshold">
+      Volume Threshold (dB)
+      <div class="help-text">Audio below this level is considered silent (typically -50 to -30)</div>
+    </label>
+    <input type="number" id="volumeThreshold" value="-40" step="1" />
+  </div>
+  
+  <div class="setting-group">
+    <label for="minSilenceDuration">
+      Min Silence Duration (seconds)
+      <div class="help-text">Minimum length of silence to create a cut (0.5 - 2.0 recommended)</div>
+    </label>
+    <input type="number" id="minSilenceDuration" value="0.5" step="0.1" min="0.1" />
+  </div>
+  
+  <div class="setting-group">
+    <label for="padding">
+      Padding (seconds)
+      <div class="help-text">Time to preserve before/after silence (0.0 - 0.5)</div>
+    </label>
+    <input type="number" id="padding" value="0.1" step="0.05" min="0" max="1" />
+  </div>
+  
+  <div class="button-group">
+    <button class="save-btn" id="saveBtn">Save Settings</button>
+    <button class="reset-btn" id="resetBtn">Reset</button>
+  </div>
+  
+  <div class="status" id="status"></div>
+  
+  <div class="info-section">
+    <strong>How to use:</strong><br>
+    1. Open a video in YouTube Studio Editor<br>
+    2. The Auto-Cutter panel will appear<br>
+    3. Click "Analyze Audio" to detect silent sections<br>
+    4. Review and apply cuts as needed
+  </div>
+  
+  <script src="popup.js"></script>
+</body>
+</html>
