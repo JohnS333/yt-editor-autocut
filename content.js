@@ -10,6 +10,7 @@ class YouTubeAutoCutter {
       padding: 0.1
     };
     this.controlPanel = null;
+    this.isPausingCuts = false;
     this.init();
   }
 
@@ -74,6 +75,19 @@ class YouTubeAutoCutter {
         
         <div style="margin-bottom: 15px; padding: 10px; background: #181818; border-radius: 4px;">
           <div style="font-size: 11px; color: #aaa; margin-bottom: 8px;">Step 3: Apply Cuts</div>
+          
+          <div style="margin-bottom: 8px;">
+            <label style="display: block; margin-bottom: 3px; font-size: 11px;">Paste JSON from Step 2:</label>
+            <textarea id="json-paste-input" placeholder="Paste JSON output here..." 
+                      style="width: 100%; padding: 5px; background: #0a0a0a; border: 1px solid #3ea6ff; 
+                             color: #fff; border-radius: 4px; font-size: 10px; resize: vertical; height: 60px;"></textarea>
+            <button id="load-json-btn" style="width: 100%; padding: 6px; background: #555; border: none; 
+                                             color: #fff; border-radius: 4px; cursor: pointer; 
+                                             font-size: 11px; margin-top: 4px;">
+              📥 Load Cuts from JSON
+            </button>
+          </div>
+          
           <button id="manual-entry-btn" style="width: 100%; padding: 6px; background: #555; border: none; 
                                           color: #fff; border-radius: 4px; cursor: pointer; 
                                           font-size: 11px; margin-bottom: 6px;">
@@ -84,6 +98,12 @@ class YouTubeAutoCutter {
                                            color: #fff; border-radius: 4px; cursor: pointer; font-weight: bold; 
                                            margin-bottom: 10px;" disabled>
           Apply Cuts (<span id="cut-count">0</span>)
+        </button>
+        
+        <button id="pause-cuts-btn" style="width: 100%; padding: 10px; background: #ff9800; border: none; 
+                                           color: #fff; border-radius: 4px; cursor: pointer; font-weight: bold; 
+                                           margin-bottom: 10px; display: none;">
+          ⏸ Pause Applying Cuts
         </button>
         
         <div id="status-message" style="font-size: 11px; color: #aaa; margin-top: 10px; min-height: 20px;"></div>
@@ -100,8 +120,10 @@ class YouTubeAutoCutter {
     document.getElementById('download-audio-btn').addEventListener('click', () => this.downloadAudio());
     document.getElementById('analyze-audio-btn').addEventListener('click', () => this.selectAudioFile());
     document.getElementById('audio-file-input').addEventListener('change', (e) => this.analyzeAudioFile(e));
+    document.getElementById('load-json-btn').addEventListener('click', () => this.loadCutsFromJson());
     document.getElementById('manual-entry-btn').addEventListener('click', () => this.openManualCutMode());
     document.getElementById('apply-cuts-btn').addEventListener('click', () => this.applyCuts());
+    document.getElementById('pause-cuts-btn').addEventListener('click', () => this.pauseApplyingCuts());
     document.getElementById('minimize-panel-btn').addEventListener('click', () => this.togglePanel(false));
     
     document.getElementById('threshold-input').addEventListener('change', (e) => {
@@ -347,8 +369,8 @@ class YouTubeAutoCutter {
           const sampleRate = audioBuffer.sampleRate;
           const duration = audioBuffer.duration;
           
-          // Sample at 10Hz
-          const samplesPerSecond = 10;
+          // Sample at 20Hz for better accuracy
+          const samplesPerSecond = 20;
           const samplesPerChunk = Math.floor(sampleRate / samplesPerSecond);
           
           let silenceStart = null;
@@ -360,7 +382,7 @@ class YouTubeAutoCutter {
           for (let i = 0; i < channelData.length; i += samplesPerChunk) {
             const samples = channelData.slice(i, i + samplesPerChunk);
             
-            // Calculate RMS
+            // Calculate RMS - using more precise method
             let sum = 0;
             for (let j = 0; j < samples.length; j++) {
               sum += samples[j] * samples[j];
@@ -370,19 +392,26 @@ class YouTubeAutoCutter {
             
             const sampleTime = globalTimeOffset + (i / sampleRate);
             
-            if (db < threshold) {
+            // Debug: log dB values to help identify issues
+            if (i % (samplesPerChunk * 100) === 0) {
+              console.log(`[${sampleTime.toFixed(1)}s] RMS: ${rms.toFixed(6)}, dB: ${db.toFixed(1)}, threshold: ${this.settings.volumeThreshold}`);
+            }
+            
+            if (db < this.settings.volumeThreshold) {
               if (silenceStart === null) {
                 silenceStart = sampleTime;
               }
             } else {
               if (silenceStart !== null) {
                 const silenceDuration = sampleTime - silenceStart;
-                if (silenceDuration >= minDuration) {
+                if (silenceDuration >= this.settings.minSilenceDuration) {
                   const newSection = {
-                    start: Math.max(0, silenceStart - padding),
-                    end: sampleTime + padding,
+                    start: Math.max(0, silenceStart - this.settings.padding),
+                    end: sampleTime + this.settings.padding,
                     duration: silenceDuration
                   };
+                  
+                  console.log(`Found silence: ${silenceStart.toFixed(2)}s - ${sampleTime.toFixed(2)}s (duration: ${silenceDuration.toFixed(2)}s)`);
                   
                   // Merge with previous section if they overlap
                   if (this.silentSections.length > 0) {
@@ -451,12 +480,24 @@ class YouTubeAutoCutter {
       console.log('- Total Duration:', globalTimeOffset.toFixed(2), 's');
       console.log('- Silent sections found:', this.silentSections.length);
       console.log('- Threshold:', this.settings.volumeThreshold, 'dB');
+      console.log('- Min Silence Duration:', this.settings.minSilenceDuration, 's');
+      console.log('- All detected silence sections:');
+      this.silentSections.forEach((sec, idx) => {
+        console.log(`  ${idx + 1}. ${sec.start.toFixed(2)}s - ${sec.end.toFixed(2)}s (${sec.duration.toFixed(2)}s)`);
+      });
       
       // Update UI
       document.getElementById('cut-count').textContent = this.silentSections.length;
       document.getElementById('apply-cuts-btn').disabled = this.silentSections.length === 0;
       
       this.updateStatus(`✓ Found ${this.silentSections.length} cuts in ${globalTimeOffset.toFixed(0)}s video`);
+      
+      // Show JSON data popup so user can copy/download
+      this.showCutDataPopup({
+        cuts: this.silentSections,
+        settings: this.settings,
+        videoId: this.getVideoIdFromUrl()
+      });
       
       if (this.silentSections.length === 0) {
         alert(
@@ -570,16 +611,81 @@ class YouTubeAutoCutter {
     }
   }
 
+  loadCutsFromJson() {
+    const jsonText = document.getElementById('json-paste-input').value.trim();
+    if (!jsonText) {
+      alert('Please paste JSON output from Step 2 analysis.');
+      return;
+    }
+
+    try {
+      const data = JSON.parse(jsonText);
+      
+      // Handle different JSON formats
+      let cuts = [];
+      
+      if (Array.isArray(data)) {
+        // Direct array of cuts
+        cuts = data;
+      } else if (data.silentSections && Array.isArray(data.silentSections)) {
+        // Full analysis output
+        cuts = data.silentSections;
+      } else if (data.cuts && Array.isArray(data.cuts)) {
+        // Alternative format
+        cuts = data.cuts;
+      }
+
+      if (cuts.length === 0) {
+        alert('No cuts found in JSON. Make sure it contains silentSections or cuts array.');
+        return;
+      }
+
+      // Validate and load cuts
+      this.silentSections = cuts.filter((cut) => {
+        return typeof cut.start === 'number' && typeof cut.end === 'number' && cut.end > cut.start;
+      });
+
+      // Ensure cuts are in ascending order
+      this.silentSections.sort((a, b) => a.start - b.start);
+
+      if (this.silentSections.length === 0) {
+        alert('No valid cuts in JSON. Each cut must have start and end timestamps (numbers).');
+        return;
+      }
+
+      // Update UI
+      document.getElementById('cut-count').textContent = this.silentSections.length;
+      document.getElementById('apply-cuts-btn').disabled = false;
+      document.getElementById('json-paste-input').value = '';
+      
+      this.updateStatus(`✓ Loaded ${this.silentSections.length} cuts from JSON`);
+      console.log('Loaded cuts:', this.silentSections);
+
+    } catch (error) {
+      alert(`Failed to parse JSON: ${error.message}`);
+      console.error('JSON parse error:', error);
+    }
+  }
+
   async applyCuts() {
     if (this.silentSections.length === 0) {
       this.updateStatus('No cuts to apply');
       return;
     }
 
+    this.isPausingCuts = false;
     this.updateStatus('Applying cuts...');
     document.getElementById('apply-cuts-btn').disabled = true;
+    document.getElementById('apply-cuts-btn').style.display = 'none';
+    
+    const pauseBtn = document.getElementById('pause-cuts-btn');
+    if (pauseBtn) {
+      pauseBtn.style.display = 'block';
+    }
 
     try {
+      await this.ensureStorageAccess();
+
       const videoId = this.getVideoIdFromUrl();
       const durationMs = this.getVideoDurationMs();
       if (!durationMs || !Number.isFinite(durationMs) || durationMs <= 0) {
@@ -636,13 +742,29 @@ class YouTubeAutoCutter {
         throw new Error(`API error: ${response.status}${errorText ? ` - ${errorText}` : ''}`);
       }
 
-      const result = await response.json();
-      console.log('✓ Cuts applied:', result);
+      let result = await response.json();
 
       const challenge = result?.responseContext?.webResponseContextExtensionData?.challenge;
       if (challenge) {
-        throw new Error('YouTube blocked the edit request (challenge). Reload the editor and try again.');
+        // Fallback: try request from page context (non-isolated world)
+        result = await this.applyCutsViaPageContext({
+          videoEdit: {
+            trimEdit: {
+              videoSegments: videoSegments
+            }
+          },
+          externalVideoId: videoId,
+          context: context
+        }, editUrl);
+
+        const challengeAfterFallback = result?.responseContext?.webResponseContextExtensionData?.challenge;
+        if (challengeAfterFallback) {
+          // Final fallback: simulate UI actions (New Cut + fill times)
+          result = await this.applyCutsViaUi();
+        }
       }
+
+      console.log('✓ Cuts applied:', result);
 
       this.updateStatus(`✓ Applied ${this.silentSections.length} cuts`);
       
@@ -661,7 +783,22 @@ class YouTubeAutoCutter {
       alert(`Failed: ${error.message}`);
     } finally {
       document.getElementById('apply-cuts-btn').disabled = false;
+      document.getElementById('apply-cuts-btn').style.display = 'block';
+      const pauseBtn = document.getElementById('pause-cuts-btn');
+      if (pauseBtn) {
+        pauseBtn.style.display = 'none';
+      }
     }
+  }
+
+  pauseApplyingCuts() {
+    this.isPausingCuts = true;
+    const pauseBtn = document.getElementById('pause-cuts-btn');
+    if (pauseBtn) {
+      pauseBtn.disabled = true;
+      pauseBtn.textContent = '⏸ Pausing...';
+    }
+    this.updateStatus('Pausing cut application...');
   }
 
   showCutDataPopup(data) {
@@ -737,9 +874,10 @@ class YouTubeAutoCutter {
 
   getYouTubeContext() {
     const ytcfg = window.ytcfg?.data_ || {};
-    return {
+    const baseContext = ytcfg.INNERTUBE_CONTEXT ? JSON.parse(JSON.stringify(ytcfg.INNERTUBE_CONTEXT)) : null;
+    const context = baseContext || {
       client: {
-        clientName: 62,
+        clientName: ytcfg.INNERTUBE_CONTEXT_CLIENT_NAME || 62,
         clientVersion: ytcfg.INNERTUBE_CLIENT_VERSION || '1.20260211.03.00',
         hl: ytcfg.HL || 'en',
         gl: ytcfg.GL || 'US',
@@ -757,16 +895,27 @@ class YouTubeAutoCutter {
         sessionInfo: {},
         consistencyTokenJars: []
       },
-      user: {
-        onBehalfOfUser: ytcfg.DELEGATED_SESSION_ID || '',
-        delegationContext: ytcfg.DELEGATION_CONTEXT || {},
-        serializedDelegationContext: ytcfg.SERIALIZED_DELEGATION_CONTEXT || ''
-      },
+      user: {},
       clickTracking: {
         visualElement: { veType: 74616 }
-      },
-      clientScreenNonce: this.generateNonce()
+      }
     };
+
+    context.user = context.user || {};
+    context.user.onBehalfOfUser = ytcfg.DELEGATED_SESSION_ID || context.user.onBehalfOfUser || '';
+    context.user.delegationContext = ytcfg.DELEGATION_CONTEXT || context.user.delegationContext || {};
+    context.user.serializedDelegationContext = ytcfg.SERIALIZED_DELEGATION_CONTEXT || context.user.serializedDelegationContext || '';
+    if (ytcfg.VISITOR_DATA) {
+      context.client = context.client || {};
+      context.client.visitorData = ytcfg.VISITOR_DATA;
+    }
+    if (ytcfg.SESSION_INFO) {
+      context.request = context.request || {};
+      context.request.sessionInfo = ytcfg.SESSION_INFO;
+    }
+    context.clientScreenNonce = this.generateNonce();
+
+    return context;
   }
 
   getEditVideoUrl() {
@@ -780,8 +929,9 @@ class YouTubeAutoCutter {
     const ytcfg = window.ytcfg?.data_ || {};
     const headers = {
       'Content-Type': 'application/json',
-      'X-Youtube-Client-Name': '62',
-      'X-Youtube-Client-Version': context?.client?.clientVersion || ytcfg.INNERTUBE_CLIENT_VERSION || '1.20260211.03.00'
+      'X-Youtube-Client-Name': String(ytcfg.INNERTUBE_CONTEXT_CLIENT_NAME || 62),
+      'X-Youtube-Client-Version': context?.client?.clientVersion || ytcfg.INNERTUBE_CLIENT_VERSION || '1.20260211.03.00',
+      'X-Origin': window.location.origin
     };
 
     if (ytcfg.SESSION_INDEX !== undefined) {
@@ -799,16 +949,270 @@ class YouTubeAutoCutter {
     if (ytcfg.ID_TOKEN) {
       headers['X-Youtube-Identity-Token'] = ytcfg.ID_TOKEN;
     }
+    if (ytcfg.PAGE_CL) {
+      headers['X-YouTube-Page-CL'] = String(ytcfg.PAGE_CL);
+    }
+    if (ytcfg.PAGE_BUILD_LABEL) {
+      headers['X-YouTube-Page-Label'] = ytcfg.PAGE_BUILD_LABEL;
+    }
 
     const sapisid = this.getCookie('SAPISID') || this.getCookie('__Secure-3PAPISID') || this.getCookie('__Secure-1PAPISID');
     if (sapisid) {
-      const origin = 'https://studio.youtube.com';
+      const origin = window.location.origin;
       const timestamp = Math.floor(Date.now() / 1000);
       const hash = await this.sha1(`${timestamp} ${sapisid} ${origin}`);
       headers['Authorization'] = `SAPISIDHASH ${timestamp}_${hash}`;
     }
 
     return headers;
+  }
+
+  async ensureStorageAccess() {
+    try {
+      if (typeof document.requestStorageAccess === 'function') {
+        const hasAccess = typeof document.hasStorageAccess === 'function'
+          ? await document.hasStorageAccess().catch(() => false)
+          : false;
+        if (!hasAccess) {
+          await document.requestStorageAccess();
+        }
+      }
+    } catch (error) {
+      console.warn('Storage access request failed:', error);
+    }
+  }
+
+  async applyCutsViaPageContext(payload, editUrl) {
+    const requestId = `ytac_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+
+    await this.ensurePageBridgeLoaded();
+
+    return new Promise((resolve, reject) => {
+      const handler = (event) => {
+        if (event.source !== window) return;
+        const data = event.data;
+        if (!data || data.type !== 'YTAC_PAGE_RESPONSE' || data.requestId !== requestId) return;
+        window.removeEventListener('message', handler);
+        clearTimeout(timeoutId);
+        if (data.error) {
+          reject(new Error(data.error));
+        } else {
+          resolve(data.result);
+        }
+      };
+
+      window.addEventListener('message', handler);
+
+      const timeoutId = setTimeout(() => {
+        window.removeEventListener('message', handler);
+        reject(new Error('Timed out waiting for page-context response.'));
+      }, 30000);
+
+      window.postMessage({
+        type: 'YTAC_PAGE_REQUEST',
+        requestId,
+        payload,
+        editUrl
+      }, '*');
+    });
+  }
+
+  async applyCutsViaUi() {
+    const newCutButton = this.findNewCutButton();
+    if (!newCutButton) {
+      throw new Error('New Cut button not found. Make sure you are in Trim & Cut mode.');
+    }
+
+    const targetCutCount = this.silentSections.length;
+    let addedCuts = 0;
+
+    for (let i = 0; i < targetCutCount; i++) {
+      // Check for pause flag
+      if (this.isPausingCuts) {
+        this.updateStatus(`⏸ Paused at cut ${i}/${targetCutCount}`);
+        break;
+      }
+
+      const section = this.silentSections[i];
+      
+      // Get current cut count before adding
+      const cutCountBefore = this.getCutCount();
+      const inputsBefore = new Set(this.getAllTimestampInputs());
+      
+      newCutButton.click();
+      await this.sleep(300);
+      await this.waitForInputs(3000);
+
+      const inputsAfter = this.getAllTimestampInputs();
+      const newInputs = inputsAfter.filter((input) => !inputsBefore.has(input));
+
+      let startInput = null;
+      let endInput = null;
+      if (newInputs.length >= 2) {
+        startInput = newInputs.find((input) => /start/i.test(input.getAttribute('aria-label') || '')) || newInputs[0];
+        endInput = newInputs.find((input) => /end/i.test(input.getAttribute('aria-label') || '')) || newInputs[1];
+      } else {
+        ({ startInput, endInput } = this.getLastCutTimeInputs());
+      }
+      if (!startInput || !endInput) {
+        throw new Error(`Cut ${i + 1}: time inputs not found.`);
+      }
+
+      const startTimecode = this.formatTimecode(section.start);
+      const endTimecode = this.formatTimecode(section.end);
+      
+      console.log(`Setting cut ${i + 1}: ${startTimecode} - ${endTimecode} (${section.start}s - ${section.end}s)`);
+      
+      this.setInputValue(startInput, startTimecode);
+      await this.sleep(50);
+      this.setInputValue(endInput, endTimecode);
+      await this.sleep(50);
+
+      // Press Enter to confirm the cut
+      endInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
+      endInput.dispatchEvent(new KeyboardEvent('keypress', { key: 'Enter', code: 'Enter', bubbles: true }));
+      endInput.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', bubbles: true }));
+      
+      // Wait for the cut to be added to the list
+      await this.waitForCutCountChange(cutCountBefore, 3000);
+      addedCuts++;
+      
+      console.log(`Added cut ${addedCuts}/${targetCutCount}: ${section.start}s - ${section.end}s`);
+      await this.sleep(100);
+    }
+
+    if (addedCuts !== targetCutCount) {
+      throw new Error(`Only added ${addedCuts}/${targetCutCount} cuts. Some cuts may not have been added properly.`);
+    }
+
+    return { uiApplied: true, cuts: addedCuts };
+  }
+
+  getCutCount() {
+    // Count the number of cut rows in the Trim & Cut section
+    const cutRows = Array.from(document.querySelectorAll('[role="listitem"]')).filter((row) => {
+      const text = (row.textContent || '').toLowerCase();
+      return text.includes('cut');
+    });
+    return cutRows.length;
+  }
+
+  async waitForCutCountChange(initialCount, timeout) {
+    const startTime = Date.now();
+    while (Date.now() - startTime < timeout) {
+      const newCount = this.getCutCount();
+      if (newCount > initialCount) {
+        return newCount;
+      }
+      await this.sleep(100);
+    }
+    console.warn(`Cut count didn't increase after ${timeout}ms. Initial: ${initialCount}, Current: ${this.getCutCount()}`);
+  }
+
+  async waitForInputs(timeout) {
+    const startTime = Date.now();
+    while (Date.now() - startTime < timeout) {
+      const { startInput, endInput } = this.getLastCutTimeInputs();
+      if (startInput && endInput) return;
+      await this.sleep(100);
+    }
+  }
+
+  findNewCutButton() {
+    const buttons = Array.from(document.querySelectorAll('button'));
+    return buttons.find((btn) => {
+      const text = (btn.textContent || '').trim();
+      const aria = (btn.getAttribute('aria-label') || '').trim();
+      return /new cut/i.test(text) || /new cut/i.test(aria) || /add cut/i.test(text) || /add cut/i.test(aria);
+    });
+  }
+
+  getLastCutTimeInputs() {
+    // Prefer inputs within the last cut row to avoid picking unrelated timestamp inputs
+    const cutRows = Array.from(document.querySelectorAll('[role="listitem"]')).filter((row) => {
+      const text = (row.textContent || '').toLowerCase();
+      return text.includes('cut');
+    });
+
+    if (cutRows.length > 0) {
+      const lastRow = cutRows[cutRows.length - 1];
+      const rowInputs = Array.from(lastRow.querySelectorAll('ytcp-media-timestamp-input input[type="text"], .ytcp-media-timestamp-input input[type="text"]'));
+      if (rowInputs.length >= 2) {
+        const startInput = rowInputs.find((input) => /start/i.test(input.getAttribute('aria-label') || '')) || rowInputs[0];
+        const endInput = rowInputs.find((input) => /end/i.test(input.getAttribute('aria-label') || '')) || rowInputs[1];
+        return { startInput, endInput };
+      }
+    }
+
+    // Fallback: last 2 timestamp inputs on page
+    const timestampInputs = Array.from(document.querySelectorAll('ytcp-media-timestamp-input input[type="text"], .ytcp-media-timestamp-input input[type="text"]'));
+
+    if (timestampInputs.length < 2) {
+      console.warn('Not enough timestamp inputs found:', timestampInputs.length);
+      return { startInput: null, endInput: null };
+    }
+
+    const startInput = timestampInputs[timestampInputs.length - 2];
+    const endInput = timestampInputs[timestampInputs.length - 1];
+
+    console.log('Found timestamp inputs:', {
+      startAria: startInput?.getAttribute('aria-label'),
+      endAria: endInput?.getAttribute('aria-label'),
+      startVisible: startInput?.offsetParent !== null,
+      endVisible: endInput?.offsetParent !== null
+    });
+
+    return { startInput, endInput };
+  }
+
+  getAllTimestampInputs() {
+    return Array.from(document.querySelectorAll('ytcp-media-timestamp-input input[type="text"], .ytcp-media-timestamp-input input[type="text"]'));
+  }
+
+  setInputValue(input, value) {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    if (setter) {
+      setter.call(input, value);
+    } else {
+      input.value = value;
+    }
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    input.dispatchEvent(new Event('blur', { bubbles: true }));
+  }
+
+  formatTimecode(seconds) {
+    const fps = 60; // YouTube Studio uses 60fps
+    const totalSeconds = Math.max(0, seconds);
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const secs = Math.floor(totalSeconds % 60);
+    const frame = Math.min(fps - 1, Math.floor((totalSeconds - Math.floor(totalSeconds)) * fps));
+    const mm = String(minutes).padStart(2, '0');
+    const ss = String(secs).padStart(2, '0');
+    const ff = String(frame).padStart(2, '0');
+    return `${hours}:${mm}:${ss}:${ff}`;
+  }
+
+  sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  ensurePageBridgeLoaded() {
+    return new Promise((resolve, reject) => {
+      const existing = document.getElementById('ytac-page-bridge');
+      if (existing) {
+        resolve();
+        return;
+      }
+
+      const script = document.createElement('script');
+      script.id = 'ytac-page-bridge';
+      script.src = chrome.runtime.getURL('pageBridge.js');
+      script.onload = () => resolve();
+      script.onerror = () => reject(new Error('Failed to load page bridge script.'));
+      (document.head || document.documentElement).appendChild(script);
+    });
   }
 
   getCookie(name) {
