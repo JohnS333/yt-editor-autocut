@@ -1,32 +1,28 @@
 // YouTube Auto-Cutter Content Script
-// Analyzes video audio and detects silent sections for automatic cutting
+// Detects silent sections in YouTube Studio videos
 
 class YouTubeAutoCutter {
   constructor() {
-    this.isAnalyzing = false;
     this.silentSections = [];
     this.settings = {
-      volumeThreshold: -40, // dB threshold
-      minSilenceDuration: 0.5, // seconds
-      padding: 0.1 // seconds to keep before/after silence
+      volumeThreshold: -40,
+      minSilenceDuration: 0.5,
+      padding: 0.1
     };
     this.controlPanel = null;
     this.init();
   }
 
   async init() {
-    // Load settings from storage
     const stored = await chrome.storage.sync.get(['volumeThreshold', 'minSilenceDuration', 'padding']);
     if (stored.volumeThreshold) this.settings.volumeThreshold = stored.volumeThreshold;
     if (stored.minSilenceDuration) this.settings.minSilenceDuration = stored.minSilenceDuration;
     if (stored.padding) this.settings.padding = stored.padding;
 
-    // Wait for YouTube Studio page to load
     this.waitForEditor();
   }
 
   waitForEditor() {
-    // Check if we're on the editor page and it's loaded
     const checkInterval = setInterval(() => {
       const video = document.querySelector('video');
       if (video) {
@@ -37,34 +33,52 @@ class YouTubeAutoCutter {
   }
 
   injectControlPanel() {
-    // Create a control panel UI
     this.controlPanel = document.createElement('div');
     this.controlPanel.id = 'yt-autocutter-panel';
     this.controlPanel.innerHTML = `
-      <div style="position: fixed; top: 100px; right: 20px; background: #282828; border: 2px solid #3ea6ff; 
+      <div id="autocutter-main-panel" style="position: fixed; top: 100px; right: 20px; background: #282828; border: 2px solid #3ea6ff; 
                   border-radius: 8px; padding: 15px; z-index: 10000; font-family: 'Roboto', sans-serif; 
                   color: #fff; width: 280px; box-shadow: 0 4px 12px rgba(0,0,0,0.5);">
-        <h3 style="margin: 0 0 15px 0; font-size: 16px; color: #3ea6ff;">🎬 Auto-Cutter</h3>
+        <h3 style="margin: 0 0 15px 0; font-size: 16px; color: #3ea6ff;">🎬 Auto-Cutter Workflow</h3>
         
-        <div style="margin-bottom: 15px;">
-          <label style="display: block; margin-bottom: 5px; font-size: 12px;">Volume Threshold (dB):</label>
-          <input type="number" id="threshold-input" value="${this.settings.volumeThreshold}" 
-                 style="width: 100%; padding: 5px; background: #181818; border: 1px solid #3ea6ff; 
-                        color: #fff; border-radius: 4px;" />
+        <div style="margin-bottom: 15px; padding: 10px; background: #181818; border-radius: 4px;">
+          <div style="font-size: 11px; color: #aaa; margin-bottom: 8px;">Step 1: Download Audio</div>
+          <button id="download-audio-btn" style="width: 100%; padding: 8px; background: #3ea6ff; border: none; 
+                                          color: #fff; border-radius: 4px; cursor: pointer; font-weight: bold; 
+                                          font-size: 12px;">
+            📥 Download Video Audio
+          </button>
         </div>
         
-        <div style="margin-bottom: 15px;">
-          <label style="display: block; margin-bottom: 5px; font-size: 12px;">Min Silence Duration (s):</label>
-          <input type="number" id="duration-input" value="${this.settings.minSilenceDuration}" 
-                 step="0.1" style="width: 100%; padding: 5px; background: #181818; border: 1px solid #3ea6ff; 
-                        color: #fff; border-radius: 4px;" />
+        <div style="margin-bottom: 15px; padding: 10px; background: #181818; border-radius: 4px;">
+          <div style="font-size: 11px; color: #aaa; margin-bottom: 8px;">Step 2: Analyze Audio</div>
+          <div style="margin-bottom: 8px;">
+            <label style="display: block; margin-bottom: 3px; font-size: 11px;">Volume Threshold (dB):</label>
+            <input type="number" id="threshold-input" value="${this.settings.volumeThreshold}" 
+                   style="width: 100%; padding: 5px; background: #0a0a0a; border: 1px solid #3ea6ff; 
+                          color: #fff; border-radius: 4px; font-size: 12px;" />
+          </div>
+          <div style="margin-bottom: 8px;">
+            <label style="display: block; margin-bottom: 3px; font-size: 11px;">Min Silence (s):</label>
+            <input type="number" id="duration-input" value="${this.settings.minSilenceDuration}" 
+                   step="0.1" style="width: 100%; padding: 5px; background: #0a0a0a; border: 1px solid #3ea6ff; 
+                          color: #fff; border-radius: 4px; font-size: 12px;" />
+          </div>
+          <input type="file" id="audio-file-input" accept="audio/*" style="display: none;" />
+          <button id="analyze-audio-btn" style="width: 100%; padding: 8px; background: #3ea6ff; border: none; 
+                                          color: #fff; border-radius: 4px; cursor: pointer; font-weight: bold; 
+                                          font-size: 12px;">
+            🔍 Analyze Audio File
+          </button>
         </div>
         
-        <button id="analyze-btn" style="width: 100%; padding: 10px; background: #3ea6ff; border: none; 
-                                        color: #fff; border-radius: 4px; cursor: pointer; font-weight: bold; 
-                                        margin-bottom: 10px;">
-          Analyze Audio
-        </button>
+        <div style="margin-bottom: 15px; padding: 10px; background: #181818; border-radius: 4px;">
+          <div style="font-size: 11px; color: #aaa; margin-bottom: 8px;">Step 3: Apply Cuts</div>
+          <button id="manual-entry-btn" style="width: 100%; padding: 6px; background: #555; border: none; 
+                                          color: #fff; border-radius: 4px; cursor: pointer; 
+                                          font-size: 11px; margin-bottom: 6px;">
+            ✏️ Or Enter Manually
+          </button>
         
         <button id="apply-cuts-btn" style="width: 100%; padding: 10px; background: #065fd4; border: none; 
                                            color: #fff; border-radius: 4px; cursor: pointer; font-weight: bold; 
@@ -74,17 +88,21 @@ class YouTubeAutoCutter {
         
         <div id="status-message" style="font-size: 11px; color: #aaa; margin-top: 10px; min-height: 20px;"></div>
         
-        <button id="close-panel-btn" style="position: absolute; top: 10px; right: 10px; background: transparent; 
-                                             border: none; color: #aaa; cursor: pointer; font-size: 18px;">×</button>
+        <button id="minimize-panel-btn" style="position: absolute; top: 10px; right: 10px; background: transparent; 
+                                             border: none; color: #aaa; cursor: pointer; font-size: 18px;" 
+                                             title="Minimize">−</button>
       </div>
     `;
 
     document.body.appendChild(this.controlPanel);
+    this.createRestoreButton();
 
-    // Add event listeners
-    document.getElementById('analyze-btn').addEventListener('click', () => this.analyzeAudio());
+    document.getElementById('download-audio-btn').addEventListener('click', () => this.downloadAudio());
+    document.getElementById('analyze-audio-btn').addEventListener('click', () => this.selectAudioFile());
+    document.getElementById('audio-file-input').addEventListener('change', (e) => this.analyzeAudioFile(e));
+    document.getElementById('manual-entry-btn').addEventListener('click', () => this.openManualCutMode());
     document.getElementById('apply-cuts-btn').addEventListener('click', () => this.applyCuts());
-    document.getElementById('close-panel-btn').addEventListener('click', () => this.controlPanel.remove());
+    document.getElementById('minimize-panel-btn').addEventListener('click', () => this.togglePanel(false));
     
     document.getElementById('threshold-input').addEventListener('change', (e) => {
       this.settings.volumeThreshold = parseFloat(e.target.value);
@@ -97,126 +115,366 @@ class YouTubeAutoCutter {
     });
   }
 
+  createRestoreButton() {
+    this.restoreButton = document.createElement('div');
+    this.restoreButton.id = 'yt-autocutter-restore';
+    this.restoreButton.innerHTML = `
+      <button style="position: fixed; top: 100px; right: 20px; background: #3ea6ff; border: 2px solid #3ea6ff; 
+                     border-radius: 50%; width: 50px; height: 50px; z-index: 9999; cursor: pointer; 
+                     font-size: 24px; color: #fff; box-shadow: 0 4px 12px rgba(0,0,0,0.5); 
+                     display: none; font-family: 'Roboto', sans-serif;" 
+                     id="restore-panel-btn" title="Open Auto-Cutter">🎬</button>
+    `;
+    document.body.appendChild(this.restoreButton);
+    document.getElementById('restore-panel-btn').addEventListener('click', () => this.togglePanel(true));
+  }
+
+  togglePanel(show) {
+    const mainPanel = document.getElementById('autocutter-main-panel');
+    const restoreBtn = document.getElementById('restore-panel-btn');
+    
+    if (show) {
+      mainPanel.style.display = 'block';
+      restoreBtn.style.display = 'none';
+    } else {
+      mainPanel.style.display = 'none';
+      restoreBtn.style.display = 'block';
+    }
+  }
+
   updateStatus(message) {
     const statusEl = document.getElementById('status-message');
     if (statusEl) statusEl.textContent = message;
   }
 
-  async analyzeAudio() {
-    if (this.isAnalyzing) {
-      this.updateStatus('Analysis already in progress...');
-      return;
-    }
-
-    const video = document.querySelector('video');
-    if (!video) {
-      this.updateStatus('Error: Video not found');
-      return;
-    }
-
-    this.isAnalyzing = true;
-    this.silentSections = [];
-    this.updateStatus('Analyzing audio...');
-    document.getElementById('analyze-btn').textContent = 'Analyzing...';
-    document.getElementById('analyze-btn').disabled = true;
-
+  async downloadAudio() {
+    const videoId = this.getVideoIdFromUrl();
+    const publicUrl = `https://www.youtube.com/watch?v=${videoId}`;
+    
+    this.updateStatus('🔄 Fetching audio download link...');
+    
     try {
-      // Create audio context
-      const audioContext = new (window.AudioContext || window.webkitAudioContext)();
-      const source = audioContext.createMediaElementSource(video);
-      const analyser = audioContext.createAnalyser();
-      const destination = audioContext.createMediaStreamDestination();
-      
-      // Connect nodes
-      source.connect(analyser);
-      analyser.connect(destination);
-      source.connect(audioContext.destination); // Keep audio playing
-
-      analyser.fftSize = 2048;
-      const bufferLength = analyser.frequencyBinCount;
-      const dataArray = new Uint8Array(bufferLength);
-
-      // Calculate volume over time
-      const sampleRate = 10; // samples per second
-      const sampleInterval = 1000 / sampleRate;
-      const videoDuration = video.duration;
-      
-      let currentTime = video.currentTime;
-      const originalTime = currentTime;
-      video.currentTime = 0;
-
-      const volumeData = [];
-      let sampleIndex = 0;
-
-      await new Promise((resolve) => {
-        const sampleAudio = () => {
-          if (video.currentTime >= videoDuration) {
-            resolve();
-            return;
-          }
-
-          // Get frequency data
-          analyser.getByteFrequencyData(dataArray);
-          
-          // Calculate RMS (Root Mean Square) volume
-          let sum = 0;
-          for (let i = 0; i < bufferLength; i++) {
-            sum += dataArray[i] * dataArray[i];
-          }
-          const rms = Math.sqrt(sum / bufferLength);
-          
-          // Convert to dB (approximate)
-          const db = 20 * Math.log10(rms / 255);
-          
-          volumeData.push({
-            time: video.currentTime,
-            db: db
-          });
-
-          sampleIndex++;
-          
-          // Update progress
-          const progress = Math.round((video.currentTime / videoDuration) * 100);
-          this.updateStatus(`Analyzing: ${progress}%`);
-
-          // Skip forward
-          video.currentTime += 1 / sampleRate;
-          
-          setTimeout(sampleAudio, sampleInterval);
-        };
-
-        video.addEventListener('seeked', function onSeeked() {
-          sampleAudio();
-          video.removeEventListener('seeked', onSeeked);
-        }, { once: true });
-        
-        video.currentTime = 0;
+      // Use Cobalt API to get download link
+      const response = await fetch('https://api.cobalt.tools/api/json', {
+        method: 'POST',
+        headers: {
+          'Accept': 'application/json',
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          url: publicUrl,
+          isAudioOnly: true,
+          aFormat: 'mp3',
+          filenamePattern: 'basic'
+        })
       });
-
-      // Restore original time
-      video.currentTime = originalTime;
-
-      // Find silent sections
-      this.findSilentSections(volumeData);
-
+      
+      if (!response.ok) {
+        throw new Error(`API returned ${response.status}`);
+      }
+      
+      const data = await response.json();
+      
+      if (data.status === 'error' || data.status === 'rate-limit') {
+        throw new Error(data.text || 'API error');
+      }
+      
+      if (data.status === 'redirect' || data.status === 'tunnel') {
+        // Got a direct download link
+        const downloadUrl = data.url;
+        
+        // Trigger download
+        const a = document.createElement('a');
+        a.href = downloadUrl;
+        a.download = `${videoId}_audio.mp3`;
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        
+        this.updateStatus('✓ Audio download started!');
+        
+        setTimeout(() => {
+          alert(
+            '📥 Audio download started!\n\n' +
+            'Once downloaded, proceed to Step 2 to analyze the audio file.'
+          );
+        }, 500);
+        
+      } else if (data.status === 'picker') {
+        // Multiple formats available
+        const audioUrl = data.audio || data.picker?.find(p => p.type === 'audio')?.url;
+        if (audioUrl) {
+          window.open(audioUrl, '_blank');
+          this.updateStatus('✓ Audio download link opened');
+        } else {
+          throw new Error('No audio URL found');
+        }
+      } else {
+        throw new Error('Unexpected response format');
+      }
+      
+    } catch (error) {
+      console.error('Download error:', error);
+      this.updateStatus('⚠️ API failed, using fallback...');
+      
+      // Show fallback UI with copyable command
+      this.showDownloadFallback(publicUrl);
+    }
+  }
+  
+  showDownloadFallback(publicUrl) {
+    const videoId = this.getVideoIdFromUrl();
+    const command = `yt-dlp -x --audio-format mp3 "${publicUrl}"`;
+    
+    // Create modal
+    const modal = document.createElement('div');
+    modal.style.cssText = `
+      position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+      background: rgba(0,0,0,0.8); z-index: 999999; display: flex;
+      align-items: center; justify-content: center;
+    `;
+    
+    modal.innerHTML = `
+      <div style="background: #282828; border-radius: 8px; padding: 20px; max-width: 600px; width: 90%;">
+        <h3 style="margin: 0 0 15px 0; color: #fff;">⚠️ Auto-Download Failed</h3>
+        <p style="color: #aaa; margin-bottom: 15px; font-size: 13px;">
+          The API couldn't fetch the audio. Use one of these methods:
+        </p>
+        
+        <div style="margin-bottom: 15px;">
+          <div style="color: #3ea6ff; font-weight: bold; margin-bottom: 5px; font-size: 12px;">
+            1. yt-dlp (Recommended)
+          </div>
+          <textarea readonly style="width: 100%; padding: 10px; background: #181818; 
+                    border: 1px solid #3ea6ff; color: #fff; border-radius: 4px; 
+                    font-family: monospace; font-size: 12px; resize: none; height: 45px;">${command}</textarea>
+          <button id="copy-command-btn" style="margin-top: 5px; padding: 6px 12px; 
+                  background: #3ea6ff; border: none; color: #fff; border-radius: 4px; 
+                  cursor: pointer; font-size: 11px;">
+            📋 Copy Command
+          </button>
+          <div style="margin-top: 5px; font-size: 10px; color: #f80;">
+            ⚠️ Requires ffmpeg installed. Get it: <a href="https://ffmpeg.org/download.html" target="_blank" style="color: #3ea6ff;">ffmpeg.org</a>
+          </div>
+        </div>
+        
+        <div style="margin-bottom: 15px;">
+          <div style="color: #3ea6ff; font-weight: bold; margin-bottom: 5px; font-size: 12px;">
+            2. Video URL
+          </div>
+          <input readonly value="${publicUrl}" style="width: 100%; padding: 8px; 
+                 background: #181818; border: 1px solid #555; color: #fff; 
+                 border-radius: 4px; font-size: 11px;" />
+          <button id="copy-url-btn" style="margin-top: 5px; padding: 6px 12px; 
+                  background: #555; border: none; color: #fff; border-radius: 4px; 
+                  cursor: pointer; font-size: 11px;">
+            📋 Copy URL
+          </button>
+          <div style="margin-top: 8px; font-size: 11px; color: #888;">
+            Use at: <a href="https://cobalt.tools" target="_blank" style="color: #3ea6ff;">cobalt.tools</a>,
+            <a href="https://y2mate.com" target="_blank" style="color: #3ea6ff;">y2mate.com</a>, or
+            <a href="https://savefrom.net" target="_blank" style="color: #3ea6ff;">savefrom.net</a>
+          </div>
+        </div>
+        
+        <button id="close-fallback-btn" style="width: 100%; padding: 10px; 
+                background: #f00; border: none; color: #fff; border-radius: 4px; 
+                cursor: pointer; font-weight: bold;">
+          Close
+        </button>
+      </div>
+    `;
+    
+    document.body.appendChild(modal);
+    
+    // Event listeners
+    modal.querySelector('#copy-command-btn').addEventListener('click', () => {
+      navigator.clipboard.writeText(command).then(() => {
+        modal.querySelector('#copy-command-btn').textContent = '✓ Copied!';
+        setTimeout(() => {
+          modal.querySelector('#copy-command-btn').textContent = '📋 Copy Command';
+        }, 2000);
+      });
+    });
+    
+    modal.querySelector('#copy-url-btn').addEventListener('click', () => {
+      navigator.clipboard.writeText(publicUrl).then(() => {
+        modal.querySelector('#copy-url-btn').textContent = '✓ Copied!';
+        setTimeout(() => {
+          modal.querySelector('#copy-url-btn').textContent = '📋 Copy URL';
+        }, 2000);
+      });
+    });
+    
+    modal.querySelector('#close-fallback-btn').addEventListener('click', () => {
+      document.body.removeChild(modal);
+    });
+    
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) {
+        document.body.removeChild(modal);
+      }
+    });
+  }
+  
+  selectAudioFile() {
+    document.getElementById('audio-file-input').click();
+  }
+  
+  async analyzeAudioFile(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    
+    this.updateStatus(`Analyzing ${file.name}...`);
+    this.silentSections = [];
+    
+    try {
+      const chunkSize = 10 * 1024 * 1024; // 10MB chunks
+      const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+      
+      let globalTimeOffset = 0;
+      let prevChunkEndedInSilence = null;
+      
+      // Process file in chunks to avoid memory issues
+      for (let offset = 0; offset < file.size; offset += chunkSize) {
+        const chunk = file.slice(offset, offset + chunkSize);
+        const arrayBuffer = await chunk.arrayBuffer();
+        
+        try {
+          const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
+          const channelData = audioBuffer.getChannelData(0);
+          const sampleRate = audioBuffer.sampleRate;
+          const duration = audioBuffer.duration;
+          
+          // Sample at 10Hz
+          const samplesPerSecond = 10;
+          const samplesPerChunk = Math.floor(sampleRate / samplesPerSecond);
+          
+          let silenceStart = null;
+          const threshold = this.settings.volumeThreshold;
+          const minDuration = this.settings.minSilenceDuration;
+          const padding = this.settings.padding;
+          
+          // Process this chunk's samples
+          for (let i = 0; i < channelData.length; i += samplesPerChunk) {
+            const samples = channelData.slice(i, i + samplesPerChunk);
+            
+            // Calculate RMS
+            let sum = 0;
+            for (let j = 0; j < samples.length; j++) {
+              sum += samples[j] * samples[j];
+            }
+            const rms = Math.sqrt(sum / samples.length);
+            const db = rms < 0.001 ? -100 : 20 * Math.log10(rms);
+            
+            const sampleTime = globalTimeOffset + (i / sampleRate);
+            
+            if (db < threshold) {
+              if (silenceStart === null) {
+                silenceStart = sampleTime;
+              }
+            } else {
+              if (silenceStart !== null) {
+                const silenceDuration = sampleTime - silenceStart;
+                if (silenceDuration >= minDuration) {
+                  const newSection = {
+                    start: Math.max(0, silenceStart - padding),
+                    end: sampleTime + padding,
+                    duration: silenceDuration
+                  };
+                  
+                  // Merge with previous section if they overlap
+                  if (this.silentSections.length > 0) {
+                    const lastSection = this.silentSections[this.silentSections.length - 1];
+                    if (newSection.start <= lastSection.end) {
+                      lastSection.end = Math.max(lastSection.end, newSection.end);
+                      lastSection.duration = lastSection.end - lastSection.start;
+                    } else {
+                      this.silentSections.push(newSection);
+                    }
+                  } else {
+                    this.silentSections.push(newSection);
+                  }
+                }
+                silenceStart = null;
+              }
+            }
+          }
+          
+          // Handle silence extending to end of chunk
+          if (silenceStart !== null) {
+            prevChunkEndedInSilence = {
+              startTime: silenceStart,
+              endTime: globalTimeOffset + duration
+            };
+          } else {
+            prevChunkEndedInSilence = null;
+          }
+          
+          globalTimeOffset += duration;
+          const progress = Math.round((offset / file.size) * 100);
+          this.updateStatus(`Analyzing ${file.name}... ${progress}%`);
+          
+        } catch (decodeError) {
+          console.warn('Skipping undecodable chunk:', decodeError);
+        }
+      }
+      
+      this.updateStatus('Finding silent sections...');
+      
+      // Handle silence that extended to end of file
+      if (prevChunkEndedInSilence !== null) {
+        const silenceDuration = prevChunkEndedInSilence.endTime - prevChunkEndedInSilence.startTime;
+        if (silenceDuration >= this.settings.minSilenceDuration) {
+          const newSection = {
+            start: Math.max(0, prevChunkEndedInSilence.startTime - this.settings.padding),
+            end: prevChunkEndedInSilence.endTime + this.settings.padding,
+            duration: silenceDuration
+          };
+          
+          if (this.silentSections.length > 0) {
+            const lastSection = this.silentSections[this.silentSections.length - 1];
+            if (newSection.start <= lastSection.end) {
+              lastSection.end = Math.max(lastSection.end, newSection.end);
+              lastSection.duration = lastSection.end - lastSection.start;
+            } else {
+              this.silentSections.push(newSection);
+            }
+          } else {
+            this.silentSections.push(newSection);
+          }
+        }
+      }
+      
+      console.log('Audio Analysis Complete');
+      console.log('- Total Duration:', globalTimeOffset.toFixed(2), 's');
+      console.log('- Silent sections found:', this.silentSections.length);
+      console.log('- Threshold:', this.settings.volumeThreshold, 'dB');
+      
       // Update UI
       document.getElementById('cut-count').textContent = this.silentSections.length;
       document.getElementById('apply-cuts-btn').disabled = this.silentSections.length === 0;
       
-      this.updateStatus(`Found ${this.silentSections.length} silent sections`);
-      console.log('Silent sections:', this.silentSections);
-
+      this.updateStatus(`✓ Found ${this.silentSections.length} cuts in ${globalTimeOffset.toFixed(0)}s video`);
+      
+      if (this.silentSections.length === 0) {
+        alert(
+          `No silent sections found with current threshold: ${this.settings.volumeThreshold} dB\n\n` +
+          `Total video duration: ${globalTimeOffset.toFixed(0)}s\n\n` +
+          `Try lowering the threshold in Step 2 settings.`
+        );
+      }
+      
     } catch (error) {
       console.error('Analysis error:', error);
       this.updateStatus(`Error: ${error.message}`);
-    } finally {
-      this.isAnalyzing = false;
-      document.getElementById('analyze-btn').textContent = 'Analyze Audio';
-      document.getElementById('analyze-btn').disabled = false;
+      alert(`Failed to analyze audio:\n${error.message}`);
     }
   }
-
+  
   findSilentSections(volumeData) {
+    this.silentSections = [];
     let silenceStart = null;
     const threshold = this.settings.volumeThreshold;
     const minDuration = this.settings.minSilenceDuration;
@@ -259,6 +517,58 @@ class YouTubeAutoCutter {
       }
     }
   }
+  
+  openManualCutMode() {
+    const input = prompt(
+      'Enter timestamps to cut (one per line):\n' +
+      'Format: START-END (in seconds)\n\n' +
+      'Example:\n' +
+      '5.2-8.7\n' +
+      '15.0-18.5\n' +
+      '42.3-45.1'
+    );
+    
+    if (!input) {
+      this.updateStatus('Manual entry cancelled');
+      return;
+    }
+    
+    try {
+      const lines = input.trim().split('\n');
+      this.silentSections = [];
+      
+      for (const line of lines) {
+        const match = line.trim().match(/^([\d.]+)-([\d.]+)$/);
+        if (match) {
+          const start = parseFloat(match[1]);
+          const end = parseFloat(match[2]);
+          if (start < end) {
+            this.silentSections.push({
+              start: start,
+              end: end,
+              duration: end - start
+            });
+          }
+        }
+      }
+      
+      if (this.silentSections.length === 0) {
+        throw new Error('No valid timestamps found');
+      }
+      
+      // Sort by start time
+      this.silentSections.sort((a, b) => a.start - b.start);
+      
+      document.getElementById('cut-count').textContent = this.silentSections.length;
+      document.getElementById('apply-cuts-btn').disabled = false;
+      this.updateStatus(`✓ Loaded ${this.silentSections.length} cuts`);
+      console.log('Manual cuts:', this.silentSections);
+      
+    } catch (error) {
+      this.updateStatus(`Error: ${error.message}`);
+      alert('Invalid format. Use: START-END (e.g., 5.2-8.7), one per line');
+    }
+  }
 
   async applyCuts() {
     if (this.silentSections.length === 0) {
@@ -266,78 +576,293 @@ class YouTubeAutoCutter {
       return;
     }
 
-    this.updateStatus('Attempting to apply cuts...');
+    this.updateStatus('Applying cuts...');
+    document.getElementById('apply-cuts-btn').disabled = true;
 
-    // Note: This is the challenging part - YouTube Studio's editor UI is complex
-    // and doesn't have a public API. This is a placeholder that demonstrates
-    // the concept. In practice, you would need to:
-    // 1. Detect the "Trim & Cut" mode button and activate it
-    // 2. Programmatically interact with the timeline
-    // 3. Add cuts at the detected timestamps
-
-    // Example approach (may need adjustment based on YouTube Studio's actual DOM):
     try {
-      // Try to find and click the Trim & Cut button
-      const trimButton = Array.from(document.querySelectorAll('button, ytcp-button'))
-        .find(btn => btn.textContent.includes('Trim') || btn.textContent.includes('Cut'));
-      
-      if (trimButton) {
-        trimButton.click();
-        await this.sleep(500);
+      const videoId = this.getVideoIdFromUrl();
+      const durationMs = this.getVideoDurationMs();
+      if (!durationMs || !Number.isFinite(durationMs) || durationMs <= 0) {
+        throw new Error('Unable to determine video duration. Try pressing play once, then apply again.');
       }
 
-      // Log the cuts for manual application
-      console.log('Cuts to apply:', this.silentSections);
+      // Convert silent sections to video segments (parts to KEEP)
+      const videoSegments = [];
+      let currentStart = 0;
+
+      for (const silence of this.silentSections) {
+        const silenceStartMs = Math.floor(silence.start * 1000);
+        const silenceEndMs = Math.floor(silence.end * 1000);
+
+        if (silenceStartMs > currentStart) {
+          videoSegments.push({
+            start: { millis: currentStart },
+            end: { millis: silenceStartMs }
+          });
+        }
+
+        currentStart = silenceEndMs;
+      }
+
+      if (currentStart < durationMs) {
+        videoSegments.push({
+          start: { millis: currentStart },
+          end: { millis: durationMs }
+        });
+      }
+
+      const context = this.getYouTubeContext();
+
+      const headers = await this.getAuthHeaders(context);
+
+      const editUrl = this.getEditVideoUrl();
+      const response = await fetch(editUrl, {
+        method: 'POST',
+        headers: headers,
+        credentials: 'include',
+        body: JSON.stringify({
+          videoEdit: {
+            trimEdit: {
+              videoSegments: videoSegments
+            }
+          },
+          externalVideoId: videoId,
+          context: context
+        })
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text().catch(() => '');
+        throw new Error(`API error: ${response.status}${errorText ? ` - ${errorText}` : ''}`);
+      }
+
+      const result = await response.json();
+      console.log('✓ Cuts applied:', result);
+
+      const challenge = result?.responseContext?.webResponseContextExtensionData?.challenge;
+      if (challenge) {
+        throw new Error('YouTube blocked the edit request (challenge). Reload the editor and try again.');
+      }
+
+      this.updateStatus(`✓ Applied ${this.silentSections.length} cuts`);
       
-      // Create a downloadable JSON file with cut timestamps
-      const cutData = {
+      this.showCutDataPopup({
         cuts: this.silentSections,
+        segments: videoSegments,
         settings: this.settings,
-        videoId: this.getVideoIdFromUrl()
-      };
-      
-      this.downloadCutData(cutData);
-      
-      this.updateStatus(`Found ${this.silentSections.length} cuts. Data downloaded. See console for timestamps.`);
-      
-      alert(`Found ${this.silentSections.length} silent sections!\n\n` +
-            `Cut data has been downloaded as JSON.\n\n` +
-            `Due to YouTube Studio's restrictions, cuts must be applied manually.\n` +
-            `Check the browser console for timestamp details.`);
+        videoId: videoId
+      });
+
+      alert(`Success! Applied ${this.silentSections.length} cuts.\n\nRefresh the page to see the updated timeline.`);
 
     } catch (error) {
       console.error('Error applying cuts:', error);
       this.updateStatus(`Error: ${error.message}`);
+      alert(`Failed: ${error.message}`);
+    } finally {
+      document.getElementById('apply-cuts-btn').disabled = false;
     }
   }
 
-  downloadCutData(data) {
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `youtube-cuts-${this.getVideoIdFromUrl()}.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+  showCutDataPopup(data) {
+    const existingPopup = document.getElementById('yt-autocutter-data-popup');
+    if (existingPopup) existingPopup.remove();
+
+    const popup = document.createElement('div');
+    popup.id = 'yt-autocutter-data-popup';
+    popup.innerHTML = `
+      <div style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.8); 
+                  z-index: 10001; display: flex; align-items: center; justify-content: center;">
+        <div style="background: #282828; border: 2px solid #3ea6ff; border-radius: 8px; padding: 20px; 
+                    width: 600px; max-width: 90%; max-height: 80%; display: flex; flex-direction: column; 
+                    font-family: 'Roboto', sans-serif; color: #fff;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
+            <h3 style="margin: 0; color: #3ea6ff; font-size: 18px;">📋 Cut Data</h3>
+            <button id="close-data-popup" style="background: transparent; border: none; color: #aaa; 
+                                                   cursor: pointer; font-size: 24px;">×</button>
+          </div>
+          
+          <div style="margin-bottom: 10px; font-size: 12px; color: #aaa;">
+            ${data.cuts.length} cuts • Video: ${data.videoId}
+          </div>
+          
+          <textarea id="cut-data-textarea" readonly 
+                    style="flex: 1; background: #181818; border: 1px solid #3ea6ff; color: #fff; 
+                           padding: 10px; font-family: monospace; font-size: 12px; 
+                           border-radius: 4px; resize: none; min-height: 300px;">${JSON.stringify(data, null, 2)}</textarea>
+          
+          <div style="display: flex; gap: 10px; margin-top: 15px;">
+            <button id="copy-data-btn" style="flex: 1; padding: 10px; background: #3ea6ff; border: none; 
+                                               color: #fff; border-radius: 4px; cursor: pointer; font-weight: bold;">
+              📋 Copy
+            </button>
+            <button id="download-data-btn" style="flex: 1; padding: 10px; background: #065fd4; border: none; 
+                                                  color: #fff; border-radius: 4px; cursor: pointer; font-weight: bold;">
+              💾 Download
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+    
+    document.body.appendChild(popup);
+    
+    document.getElementById('close-data-popup').addEventListener('click', () => popup.remove());
+    popup.addEventListener('click', (e) => { if (e.target === popup) popup.remove(); });
+    
+    document.getElementById('copy-data-btn').addEventListener('click', () => {
+      const textarea = document.getElementById('cut-data-textarea');
+      textarea.select();
+      document.execCommand('copy');
+      const btn = document.getElementById('copy-data-btn');
+      btn.textContent = '✓ Copied!';
+      btn.style.background = '#4caf50';
+      setTimeout(() => { btn.textContent = '📋 Copy'; btn.style.background = '#3ea6ff'; }, 2000);
+    });
+    
+    document.getElementById('download-data-btn').addEventListener('click', () => {
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `youtube-cuts-${data.videoId}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    });
+    
+    document.getElementById('cut-data-textarea').select();
+  }
+
+  getYouTubeContext() {
+    const ytcfg = window.ytcfg?.data_ || {};
+    return {
+      client: {
+        clientName: 62,
+        clientVersion: ytcfg.INNERTUBE_CLIENT_VERSION || '1.20260211.03.00',
+        hl: ytcfg.HL || 'en',
+        gl: ytcfg.GL || 'US',
+        experimentsToken: '',
+        utcOffsetMinutes: -new Date().getTimezoneOffset(),
+        userInterfaceTheme: ytcfg.INNERTUBE_CONTEXT?.client?.userInterfaceTheme || 'USER_INTERFACE_THEME_DARK',
+        screenWidthPoints: window.innerWidth,
+        screenHeightPoints: window.innerHeight,
+        screenPixelDensity: 1,
+        screenDensityFloat: window.devicePixelRatio || 1
+      },
+      request: {
+        returnLogEntry: true,
+        internalExperimentFlags: [],
+        sessionInfo: {},
+        consistencyTokenJars: []
+      },
+      user: {
+        onBehalfOfUser: ytcfg.DELEGATED_SESSION_ID || '',
+        delegationContext: ytcfg.DELEGATION_CONTEXT || {},
+        serializedDelegationContext: ytcfg.SERIALIZED_DELEGATION_CONTEXT || ''
+      },
+      clickTracking: {
+        visualElement: { veType: 74616 }
+      },
+      clientScreenNonce: this.generateNonce()
+    };
+  }
+
+  getEditVideoUrl() {
+    const ytcfg = window.ytcfg?.data_ || {};
+    const apiKey = ytcfg.INNERTUBE_API_KEY || '';
+    const baseUrl = 'https://studio.youtube.com/youtubei/v1/video_editor/edit_video?alt=json&prettyPrint=false';
+    return apiKey ? `${baseUrl}&key=${encodeURIComponent(apiKey)}` : baseUrl;
+  }
+
+  async getAuthHeaders(context) {
+    const ytcfg = window.ytcfg?.data_ || {};
+    const headers = {
+      'Content-Type': 'application/json',
+      'X-Youtube-Client-Name': '62',
+      'X-Youtube-Client-Version': context?.client?.clientVersion || ytcfg.INNERTUBE_CLIENT_VERSION || '1.20260211.03.00'
+    };
+
+    if (ytcfg.SESSION_INDEX !== undefined) {
+      headers['X-Goog-AuthUser'] = String(ytcfg.SESSION_INDEX);
+    }
+    if (ytcfg.PAGE_ID) {
+      headers['X-Goog-PageId'] = ytcfg.PAGE_ID;
+    }
+    if (ytcfg.VISITOR_DATA) {
+      headers['X-Goog-Visitor-Id'] = ytcfg.VISITOR_DATA;
+    }
+    if (ytcfg.INNERTUBE_API_KEY) {
+      headers['X-Goog-Api-Key'] = ytcfg.INNERTUBE_API_KEY;
+    }
+    if (ytcfg.ID_TOKEN) {
+      headers['X-Youtube-Identity-Token'] = ytcfg.ID_TOKEN;
+    }
+
+    const sapisid = this.getCookie('SAPISID') || this.getCookie('__Secure-3PAPISID') || this.getCookie('__Secure-1PAPISID');
+    if (sapisid) {
+      const origin = 'https://studio.youtube.com';
+      const timestamp = Math.floor(Date.now() / 1000);
+      const hash = await this.sha1(`${timestamp} ${sapisid} ${origin}`);
+      headers['Authorization'] = `SAPISIDHASH ${timestamp}_${hash}`;
+    }
+
+    return headers;
+  }
+
+  getCookie(name) {
+    const match = document.cookie.match(new RegExp('(?:^|; )' + name.replace(/([.$?*|{}()\[\]\\\/\+^])/g, '\\$1') + '=([^;]*)'));
+    return match ? decodeURIComponent(match[1]) : '';
+  }
+
+  async sha1(message) {
+    const encoder = new TextEncoder();
+    const data = encoder.encode(message);
+    const hashBuffer = await crypto.subtle.digest('SHA-1', data);
+    const hashArray = Array.from(new Uint8Array(hashBuffer));
+    return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  generateNonce() {
+    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+    let nonce = '';
+    for (let i = 0; i < 16; i++) {
+      nonce += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    return nonce;
+  }
+
+  getVideoDurationMs() {
+    const video = document.querySelector('video');
+    if (video && Number.isFinite(video.duration) && video.duration > 0) {
+      return Math.floor(video.duration * 1000);
+    }
+
+    const ytcfg = window.ytcfg?.data_ || {};
+    const lengthSeconds =
+      window.ytInitialPlayerResponse?.videoDetails?.lengthSeconds ||
+      window.ytplayer?.config?.args?.length_seconds ||
+      ytcfg.PLAYER_CONFIG?.args?.length_seconds ||
+      ytcfg.PLAYER_VARS?.length_seconds;
+
+    const seconds = Number(lengthSeconds);
+    if (Number.isFinite(seconds) && seconds > 0) {
+      return Math.floor(seconds * 1000);
+    }
+
+    return null;
   }
 
   getVideoIdFromUrl() {
     const match = window.location.pathname.match(/\/video\/([^\/]+)/);
     return match ? match[1] : 'unknown';
   }
-
-  sleep(ms) {
-    return new Promise(resolve => setTimeout(resolve, ms));
-  }
 }
 
-// Initialize when the page loads
+// Initialize
 if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', () => {
-    new YouTubeAutoCutter();
-  });
+  document.addEventListener('DOMContentLoaded', () => new YouTubeAutoCutter());
 } else {
   new YouTubeAutoCutter();
 }

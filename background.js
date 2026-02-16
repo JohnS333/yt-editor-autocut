@@ -23,7 +23,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     chrome.storage.sync.get(['volumeThreshold', 'minSilenceDuration', 'padding'])
       .then(settings => sendResponse(settings))
       .catch(error => sendResponse({ error: error.message }));
-    return true; // Indicates async response
+    return true;
   }
   
   if (message.type === 'LOG') {
@@ -32,7 +32,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   
   if (message.type === 'ANALYSIS_COMPLETE') {
     console.log('Analysis completed:', message.data);
-    // Could add notification here if desired
   }
 });
 

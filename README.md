@@ -1,15 +1,25 @@
 # YouTube Auto-Cutter Extension
 
-A Chrome/Edge browser extension that automatically detects and marks silent sections in YouTube videos for easy cutting in YouTube Studio's video editor.
+A Chrome/Edge browser extension that helps apply cuts to YouTube Studio videos at specified timestamps.
 
 ## 🎯 Features
 
-- **Audio Analysis**: Analyzes video audio to detect silent sections using Web Audio API
-- **Configurable Threshold**: Adjust the volume (dB) threshold to define what counts as "silent"
-- **Smart Detection**: Configurable minimum silence duration to avoid cutting brief pauses
-- **Export Cut Data**: Exports detected timestamps as JSON for manual application
-- **YouTube Studio Integration**: Works directly on the YouTube Studio editor page
-- **Edge Compatible**: Built with Manifest V3, works on both Chrome and Edge
+- **Manual Timestamp Entry**: Enter cut timestamps directly
+- **API Integration**: Automatically applies cuts via YouTube Studio's API
+- **Cut Data Export**: View and export cut data as JSON
+- **Minimize/Restore**: Collapsible panel that stays out of your way
+- **Settings Persistence**: Your preferences are saved
+
+## ⚠️ Important Note
+
+Due to browser security (CORS), this extension **cannot automatically analyze video audio**. YouTube serves videos from different domains which blocks direct audio access. 
+
+**To find silent sections, use:**
+- Desktop audio editors (Audacity, Adobe Audition, etc.)
+- Online tools that can analyze audio
+- Manual review of your video
+
+The extension will then **apply those cuts automatically** to your YouTube video.
 
 ## 📋 Requirements
 
@@ -55,19 +65,44 @@ A Chrome/Edge browser extension that automatically detects and marks silent sect
    - **Padding**: Time to preserve before/after detected silence (default: 0.1 seconds)
 3. Click "Save Settings"
 
-### Step 3: Analyze Your Video
+### Step 3: Enter Cut Timestamps
 
-1. On the YouTube Studio editor page, you'll see the Auto-Cutter panel appear in the top-right
-2. Click the **"Analyze Audio"** button
-3. Wait for the analysis to complete (progress shown in the panel)
-4. The extension will display the number of silent sections found
+1. On the YouTube Studio editor page, the Auto-Cutter panel appears in the top-right
+2. Click **"Enter Cut Timestamps"**
+3. Enter your silent section timestamps in the format:
+   ```
+   5.2-8.7
+   15.0-18.5
+   42.3-45.1
+   ```
+   (One per line, START-END in seconds)
+4. Click OK
 
-### Step 4: Review and Apply Cuts
+### Step 4: Apply Cuts
 
-1. Review the detected cut count in the panel
-2. Click **"Apply Cuts"** to download the cut data as JSON
-3. The timestamps will also be logged to the browser console (F12 → Console tab)
-4. Manually apply the cuts in YouTube Studio's Trim & Cut tool
+1. Review the cut count shown in the panel
+2. Click **"Apply Cuts"**
+3. Cuts are applied automatically via YouTube's API
+4. Refresh the page to see the updated timeline
+
+## 🔍 How to Find Silent Sections
+
+Since the extension can't analyze audio directly (CORS limitation), use these tools:
+
+### Audacity (Free)
+1. Import your video audio
+2. Analyze → Silence Finder
+3. Export timestamps
+
+### Adobe Audition
+1. Open audio file
+2. Use Amplitude Statistics
+3. Note silent section timestamps
+
+### Online Tools
+- TuneBat Silence Remover
+- Audio Trimmer silence detection
+- FFmpeg silence detect command
 
 ### Understanding the Settings
 
