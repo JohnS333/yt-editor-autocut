@@ -88,17 +88,11 @@ class YouTubeAutoCutter {
             </button>
           </div>
           
-          <button id="manual-entry-btn" style="width: 100%; padding: 6px; background: #555; border: none; 
-                                          color: #fff; border-radius: 4px; cursor: pointer; 
-                                          font-size: 11px; margin-bottom: 6px;">
-            ✏️ Or Enter Manually
+          <button id="apply-cuts-btn" style="width: 100%; padding: 10px; background: #065fd4; border: none; 
+                                             color: #fff; border-radius: 4px; cursor: pointer; font-weight: bold; 
+                                             margin-bottom: 10px;" disabled>
+            Apply Cuts (<span id="cut-count">0</span>)
           </button>
-        
-        <button id="apply-cuts-btn" style="width: 100%; padding: 10px; background: #065fd4; border: none; 
-                                           color: #fff; border-radius: 4px; cursor: pointer; font-weight: bold; 
-                                           margin-bottom: 10px;" disabled>
-          Apply Cuts (<span id="cut-count">0</span>)
-        </button>
         
         <button id="pause-cuts-btn" style="width: 100%; padding: 10px; background: #ff9800; border: none; 
                                            color: #fff; border-radius: 4px; cursor: pointer; font-weight: bold; 
@@ -121,7 +115,6 @@ class YouTubeAutoCutter {
     document.getElementById('analyze-audio-btn').addEventListener('click', () => this.selectAudioFile());
     document.getElementById('audio-file-input').addEventListener('change', (e) => this.analyzeAudioFile(e));
     document.getElementById('load-json-btn').addEventListener('click', () => this.loadCutsFromJson());
-    document.getElementById('manual-entry-btn').addEventListener('click', () => this.openManualCutMode());
     document.getElementById('apply-cuts-btn').addEventListener('click', () => this.applyCuts());
     document.getElementById('pause-cuts-btn').addEventListener('click', () => this.pauseApplyingCuts());
     document.getElementById('minimize-panel-btn').addEventListener('click', () => this.togglePanel(false));
@@ -405,25 +398,30 @@ class YouTubeAutoCutter {
               if (silenceStart !== null) {
                 const silenceDuration = sampleTime - silenceStart;
                 if (silenceDuration >= this.settings.minSilenceDuration) {
+                  // Apply padding: cut starts at (silenceStart + padding) and ends at (sampleTime - padding)
+                  // This creates a buffer zone on both sides of the audio peaks
                   const newSection = {
-                    start: Math.max(0, silenceStart - this.settings.padding),
-                    end: sampleTime + this.settings.padding,
-                    duration: silenceDuration
+                    start: silenceStart + this.settings.padding,
+                    end: Math.max(silenceStart + this.settings.padding, sampleTime - this.settings.padding),
+                    duration: silenceDuration - (2 * this.settings.padding)
                   };
                   
-                  console.log(`Found silence: ${silenceStart.toFixed(2)}s - ${sampleTime.toFixed(2)}s (duration: ${silenceDuration.toFixed(2)}s)`);
+                  console.log(`Found silence: ${silenceStart.toFixed(2)}s - ${sampleTime.toFixed(2)}s (duration: ${silenceDuration.toFixed(2)}s) → Cut: ${newSection.start.toFixed(2)}s - ${newSection.end.toFixed(2)}s (with ${this.settings.padding}s padding)`);
                   
-                  // Merge with previous section if they overlap
-                  if (this.silentSections.length > 0) {
-                    const lastSection = this.silentSections[this.silentSections.length - 1];
-                    if (newSection.start <= lastSection.end) {
-                      lastSection.end = Math.max(lastSection.end, newSection.end);
-                      lastSection.duration = lastSection.end - lastSection.start;
+                  // Only add if the padded section is still long enough
+                  if (newSection.duration >= 0) {
+                    // Merge with previous section if they overlap
+                    if (this.silentSections.length > 0) {
+                      const lastSection = this.silentSections[this.silentSections.length - 1];
+                      if (newSection.start <= lastSection.end) {
+                        lastSection.end = Math.max(lastSection.end, newSection.end);
+                        lastSection.duration = lastSection.end - lastSection.start;
+                      } else {
+                        this.silentSections.push(newSection);
+                      }
                     } else {
                       this.silentSections.push(newSection);
                     }
-                  } else {
-                    this.silentSections.push(newSection);
                   }
                 }
                 silenceStart = null;
@@ -747,19 +745,24 @@ class YouTubeAutoCutter {
       const challenge = result?.responseContext?.webResponseContextExtensionData?.challenge;
       if (challenge) {
         // Fallback: try request from page context (non-isolated world)
-        result = await this.applyCutsViaPageContext({
-          videoEdit: {
-            trimEdit: {
-              videoSegments: videoSegments
-            }
-          },
-          externalVideoId: videoId,
-          context: context
-        }, editUrl);
+        try {
+          result = await this.applyCutsViaPageContext({
+            videoEdit: {
+              trimEdit: {
+                videoSegments: videoSegments
+              }
+            },
+            externalVideoId: videoId,
+            context: context
+          }, editUrl);
 
-        const challengeAfterFallback = result?.responseContext?.webResponseContextExtensionData?.challenge;
-        if (challengeAfterFallback) {
-          // Final fallback: simulate UI actions (New Cut + fill times)
+          const challengeAfterFallback = result?.responseContext?.webResponseContextExtensionData?.challenge;
+          if (challengeAfterFallback) {
+            // Final fallback: simulate UI actions (New Cut + fill times)
+            result = await this.applyCutsViaUi();
+          }
+        } catch (pageContextError) {
+          console.warn('Page-context fallback failed, using UI automation instead:', pageContextError);
           result = await this.applyCutsViaUi();
         }
       }
@@ -1026,66 +1029,187 @@ class YouTubeAutoCutter {
     const targetCutCount = this.silentSections.length;
     let addedCuts = 0;
 
+    // Click New Cut to start the first cut
+    newCutButton.click();
+    await this.sleep(400);
+
     for (let i = 0; i < targetCutCount; i++) {
-      // Check for pause flag
       if (this.isPausingCuts) {
         this.updateStatus(`⏸ Paused at cut ${i}/${targetCutCount}`);
         break;
       }
 
       const section = this.silentSections[i];
-      
-      // Get current cut count before adding
-      const cutCountBefore = this.getCutCount();
-      const inputsBefore = new Set(this.getAllTimestampInputs());
-      
-      newCutButton.click();
-      await this.sleep(300);
-      await this.waitForInputs(3000);
-
-      const inputsAfter = this.getAllTimestampInputs();
-      const newInputs = inputsAfter.filter((input) => !inputsBefore.has(input));
-
-      let startInput = null;
-      let endInput = null;
-      if (newInputs.length >= 2) {
-        startInput = newInputs.find((input) => /start/i.test(input.getAttribute('aria-label') || '')) || newInputs[0];
-        endInput = newInputs.find((input) => /end/i.test(input.getAttribute('aria-label') || '')) || newInputs[1];
-      } else {
-        ({ startInput, endInput } = this.getLastCutTimeInputs());
-      }
-      if (!startInput || !endInput) {
-        throw new Error(`Cut ${i + 1}: time inputs not found.`);
-      }
-
       const startTimecode = this.formatTimecode(section.start);
       const endTimecode = this.formatTimecode(section.end);
       
-      console.log(`Setting cut ${i + 1}: ${startTimecode} - ${endTimecode} (${section.start}s - ${section.end}s)`);
+      console.log(`\n=== CUT ${i + 1}/${targetCutCount} ===`);
+      console.log(`Setting times: ${startTimecode} - ${endTimecode}`);
       
-      this.setInputValue(startInput, startTimecode);
-      await this.sleep(50);
-      this.setInputValue(endInput, endTimecode);
-      await this.sleep(50);
+      // Get ALL timestamp inputs on the page
+      const allInputs = document.querySelectorAll('ytcp-media-timestamp-input input[type="text"]');
+      const inputArray = Array.from(allInputs);
+      
+      // Find the cut row inputs (exclude playhead)
+      let startInput = null;
+      let endInput = null;
+      
+      // Group ytcp-media-timestamp-input elements by parent to find pairs
+      const timestampContainers = document.querySelectorAll('ytcp-media-timestamp-input');
+      const containerArray = Array.from(timestampContainers);
+      
+      const parentMap = new Map();
+      containerArray.forEach(container => {
+        const parent = container.parentElement?.parentElement;
+        if (parent) {
+          if (!parentMap.has(parent)) parentMap.set(parent, []);
+          parentMap.get(parent).push(container);
+        }
+      });
+      
+      // Find parent with exactly 2 timestamp containers (cut row)
+      let cutRowContainers = null;
+      for (const [parent, containers] of parentMap.entries()) {
+        if (containers.length === 2) {
+          cutRowContainers = containers;
+        }
+      }
+      
+      if (cutRowContainers && cutRowContainers.length === 2) {
+        startInput = cutRowContainers[0].querySelector('input[type="text"]');
+        endInput = cutRowContainers[1].querySelector('input[type="text"]');
+      }
+      
+      // Fallback
+      if (!startInput || !endInput) {
+        console.log('Fallback: Using last 2 non-playhead inputs');
+        const nonPlayhead = inputArray.filter(inp => {
+          const aria = inp.getAttribute('aria-label') || '';
+          const match = aria.match(/(\d+)\s*hours?\s*(\d+)\s*minutes?/i);
+          if (match) {
+            const mins = parseInt(match[2], 10);
+            return mins < 5;
+          }
+          return true;
+        });
+        if (nonPlayhead.length >= 2) {
+          startInput = nonPlayhead[nonPlayhead.length - 2];
+          endInput = nonPlayhead[nonPlayhead.length - 1];
+        }
+      }
+      
+      if (!startInput || !endInput) {
+        console.error('Could not find inputs. All inputs:', inputArray.map(i => i.getAttribute('aria-label')));
+        throw new Error(`Cut ${i + 1}: Could not find start/end time inputs.`);
+      }
 
-      // Press Enter to confirm the cut
-      endInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
-      endInput.dispatchEvent(new KeyboardEvent('keypress', { key: 'Enter', code: 'Enter', bubbles: true }));
-      endInput.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', bubbles: true }));
+      console.log(`Cut ${i + 1}: Setting ${startTimecode} - ${endTimecode}`);
       
-      // Wait for the cut to be added to the list
-      await this.waitForCutCountChange(cutCountBefore, 3000);
+      // Set start time
+      this.setInputValueDirect(startInput, startTimecode);
+      await this.sleep(200);
+      
+      // Set end time  
+      this.setInputValueDirect(endInput, endTimecode);
+      await this.sleep(200);
+      
+      // Find and click the checkmark button to confirm the cut
+      const checkmarkButton = this.findCheckmarkButton(endInput);
+      
+      // Debug: check if button exists and is visible
+      console.log(`\n--- CHECKMARK BUTTON DEBUG (Cut ${i + 1}) ---`);
+      console.log(`Button found?`, checkmarkButton !== null);
+      if (checkmarkButton) {
+        console.log(`Button visible? (offsetParent !== null):`, checkmarkButton.offsetParent !== null);
+        console.log(`Button aria-disabled:`, checkmarkButton.getAttribute('aria-disabled'));
+        console.log(`Button in DOM:`, document.body.contains(checkmarkButton));
+        console.log(`All approve-cut-buttons on page:`, document.querySelectorAll('#approve-cut-button').length);
+      }
+      
+      if (checkmarkButton) {
+        console.log(`Found approve-cut-button, clicking it...`);
+        this.clickApproveButton(checkmarkButton);
+        await this.sleep(600);
+        console.log(`✓ Clicked checkmark button for cut ${i + 1}`);
+      } else {
+        console.warn(`Checkmark button (approve-cut-button) NOT found for cut ${i + 1}!`);
+        console.warn(`Trying fallback with Enter key`);
+        endInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
+        await this.sleep(400);
+      }
+      
+      // Wait for cut to be committed before moving playhead
+      await this.sleep(500);
+      
+      // Move playhead to the start of the NEXT cut so "New Cut" becomes enabled
+      // The playhead is a standalone ytcp-media-timestamp-input (not part of a cut row)
+      const playheadInput = this.findPlayheadInput();
+      if (playheadInput && i + 1 < targetCutCount) {
+        // Move to the start of the next cut
+        const nextSection = this.silentSections[i + 1];
+        const nextStartTimecode = this.formatTimecode(nextSection.start);
+        this.setInputValueDirect(playheadInput, nextStartTimecode);
+        await this.sleep(500);
+        console.log(`✓ Moved playhead to ${nextStartTimecode} (start of next cut)`);
+      } else if (playheadInput && i + 1 === targetCutCount) {
+        // Last cut - move playhead to end of this cut
+        const playheadTimecode = this.addFramesToTimecode(endTimecode, 1);
+        this.setInputValueDirect(playheadInput, playheadTimecode);
+        await this.sleep(500);
+        console.log(`✓ Moved playhead to ${playheadTimecode} (end of final cut)`);
+      }
+      
+      // Click New Cut button to start the next one
+      console.log(`Clicking New Cut button...`);
+      const newCutBtn = this.findNewCutButton();
+      if (!newCutBtn) {
+        console.error('ERROR: New Cut button not found!');
+        throw new Error(`Cut ${i + 1}: New Cut button not found after setting up cut`);
+      }
+      console.log(`Found button with id="${newCutBtn.id}" and aria-label="${newCutBtn.getAttribute('aria-label')}"`);
+      newCutBtn.click();
+      await this.sleep(600);
+      
       addedCuts++;
-      
-      console.log(`Added cut ${addedCuts}/${targetCutCount}: ${section.start}s - ${section.end}s`);
-      await this.sleep(100);
+      this.updateStatus(`Applied cut ${addedCuts}/${targetCutCount}`);
+      console.log(`✓✓✓ Cut ${addedCuts}/${targetCutCount} complete: ${section.start}s - ${section.end}s\n`);
     }
 
-    if (addedCuts !== targetCutCount) {
-      throw new Error(`Only added ${addedCuts}/${targetCutCount} cuts. Some cuts may not have been added properly.`);
+    if (this.isPausingCuts) {
+      console.log(`Paused after ${addedCuts}/${targetCutCount} cuts.`);
     }
 
     return { uiApplied: true, cuts: addedCuts };
+  }
+  
+  setInputValueDirect(input, value) {
+    input.focus();
+    input.select();
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    setter.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  async waitForCutInList(expectedCount, timeout) {
+    const startTime = Date.now();
+    while (Date.now() - startTime < timeout) {
+      // Count cuts in the list by looking for elements that indicate a cut row
+      const cutItems = document.querySelectorAll('[role="listitem"]');
+      let cutCount = 0;
+      cutItems.forEach(item => {
+        const inputs = item.querySelectorAll('ytcp-media-timestamp-input');
+        if (inputs.length >= 2) cutCount++;
+      });
+      
+      if (cutCount >= expectedCount) {
+        console.log(`Cut list now has ${cutCount} cuts`);
+        return true;
+      }
+      await this.sleep(100);
+    }
+    console.warn(`Timeout waiting for cut ${expectedCount} to appear in list`);
+    return false;
   }
 
   getCutCount() {
@@ -1109,30 +1233,209 @@ class YouTubeAutoCutter {
     console.warn(`Cut count didn't increase after ${timeout}ms. Initial: ${initialCount}, Current: ${this.getCutCount()}`);
   }
 
-  async waitForInputs(timeout) {
+  async waitForTimestampInputIncrease(panelRoot, initialCount, timeout) {
     const startTime = Date.now();
     while (Date.now() - startTime < timeout) {
-      const { startInput, endInput } = this.getLastCutTimeInputs();
+      const newCount = this.getAllTimestampInputs(panelRoot).length;
+      if (newCount > initialCount) {
+        return true;
+      }
+      await this.sleep(100);
+    }
+    console.warn(`Timestamp inputs didn't increase after ${timeout}ms. Initial: ${initialCount}, Current: ${this.getAllTimestampInputs(panelRoot).length}`);
+    return false;
+  }
+
+  async waitForInputs(panelRoot, timeout) {
+    const startTime = Date.now();
+    while (Date.now() - startTime < timeout) {
+      const { startInput, endInput } = this.getNewCutTimeInputs(panelRoot);
       if (startInput && endInput) return;
       await this.sleep(100);
     }
   }
 
   findNewCutButton() {
+    // The New Cut button has id="new-cut-button" - be very specific
+    const newCutButton = document.getElementById('new-cut-button');
+    if (newCutButton) {
+      // Make sure it's not disabled and not the edit button
+      if (newCutButton.hasAttribute('aria-disabled') && newCutButton.getAttribute('aria-disabled') === 'true') {
+        console.warn('New Cut button is disabled');
+        return null;
+      }
+      // Make sure it's not an edit button
+      if (newCutButton.id.includes('edit') || newCutButton.getAttribute('aria-label')?.includes('Edit')) {
+        console.warn('Found edit button, not new cut button');
+        return null;
+      }
+      return newCutButton;
+    }
+    
+    // Fallback: look for the inner button element with exact aria-label
+    const innerButton = document.querySelector('button[aria-label="New Cut"]:not([aria-disabled="true"])');
+    if (innerButton) {
+      return innerButton;
+    }
+    
+    // Last resort: search, but exclude any edit buttons
     const buttons = Array.from(document.querySelectorAll('button'));
     return buttons.find((btn) => {
-      const text = (btn.textContent || '').trim();
-      const aria = (btn.getAttribute('aria-label') || '').trim();
+      const id = btn.id || '';
+      const text = (btn.textContent || '').trim().toLowerCase();
+      const aria = (btn.getAttribute('aria-label') || '').trim().toLowerCase();
+      // Explicitly exclude edit buttons
+      if (id.includes('edit') || text.includes('edit') || aria.includes('edit')) {
+        return false;
+      }
       return /new cut/i.test(text) || /new cut/i.test(aria) || /add cut/i.test(text) || /add cut/i.test(aria);
     });
   }
 
-  getLastCutTimeInputs() {
-    // Prefer inputs within the last cut row to avoid picking unrelated timestamp inputs
-    const cutRows = Array.from(document.querySelectorAll('[role="listitem"]')).filter((row) => {
-      const text = (row.textContent || '').toLowerCase();
-      return text.includes('cut');
+  findCheckmarkButton(endInput) {
+    // There may be multiple approve-cut-buttons (old hidden ones and the current visible one)
+    // Find the VISIBLE one
+    const allButtons = document.querySelectorAll('#approve-cut-button');
+    
+    for (const btn of allButtons) {
+      // Check if button is visible (offsetParent !== null means visible)
+      if (btn.offsetParent !== null) {
+        return btn;
+      }
+    }
+    
+    // Fallback: return the last one (most recently created)
+    if (allButtons.length > 0) {
+      return allButtons[allButtons.length - 1];
+    }
+    
+    return null;
+  }
+
+  clickApproveButton(button) {
+    // The approve-cut-button is a ytcp-icon-button Web Component
+    // Focus the button first, then dispatch mouse events
+    
+    if (!button) return false;
+    
+    console.log(`Attempting to click approve button:`, button.id);
+    
+    // Focus the button
+    button.focus();
+    
+    // Dispatch mousedown
+    button.dispatchEvent(new MouseEvent('mousedown', {
+      bubbles: true,
+      cancelable: true,
+      view: window
+    }));
+    
+    // Dispatch mouseup
+    button.dispatchEvent(new MouseEvent('mouseup', {
+      bubbles: true,
+      cancelable: true,
+      view: window
+    }));
+    
+    // Dispatch click
+    button.dispatchEvent(new MouseEvent('click', {
+      bubbles: true,
+      cancelable: true,
+      view: window
+    }));
+    
+    // Also try the standard click method
+    button.click();
+    
+    return true;
+  }
+
+  findPlayheadInput() {
+    // The playhead input is the standalone ytcp-media-timestamp-input (not part of a cut row)
+    // It's the one at the bottom left that shows the current playhead position
+    const allTimestampContainers = document.querySelectorAll('ytcp-media-timestamp-input');
+    
+    // Group by parent to identify which ones are cut rows (have exactly 2 in the group)
+    const parentMap = new Map();
+    allTimestampContainers.forEach(container => {
+      const parent = container.parentElement?.parentElement;
+      if (parent) {
+        if (!parentMap.has(parent)) parentMap.set(parent, []);
+        parentMap.get(parent).push(container);
+      }
     });
+    
+    // Find the standalone one (parent with only 1 container = playhead)
+    for (const [parent, containers] of parentMap.entries()) {
+      if (containers.length === 1) {
+        const input = containers[0].querySelector('input[type="text"]');
+        if (input) return input;
+      }
+    }
+    
+    return null;
+  }
+
+  getCutsPanelRoot(newCutButton) {
+    let node = newCutButton;
+    const fallbackCandidates = [];
+    while (node && node !== document.body) {
+      if (node.querySelectorAll) {
+        const inputCount = node.querySelectorAll('ytcp-media-timestamp-input input[type="text"], .ytcp-media-timestamp-input input[type="text"]').length;
+        if (inputCount >= 2) {
+          const isDialogLike = node.matches && node.matches('ytcp-dialog, ytcp-modal, ytcp-video-editor-trim-dialog, ytcp-video-editor-trim, ytcp-video-editor');
+          const hasCutsHeader = Array.from(node.querySelectorAll('*')).some((el) => el.childElementCount === 0 && /\bcuts?\b/i.test((el.textContent || '').trim()));
+          if (hasCutsHeader || isDialogLike) {
+            return node;
+          }
+          fallbackCandidates.push(node);
+        }
+      }
+      node = node.parentElement;
+    }
+    return fallbackCandidates[0] || document;
+  }
+
+  getNewCutTimeInputs(panelRoot) {
+    const root = panelRoot || document;
+    // 1) If focus is on a timestamp input, use its row
+    const active = document.activeElement;
+    if (active && active.matches('ytcp-media-timestamp-input input[type="text"], .ytcp-media-timestamp-input input[type="text"]')) {
+      const activeRow = active.closest('[role="listitem"]');
+      if (activeRow && root.contains(activeRow)) {
+        const rowInputs = Array.from(activeRow.querySelectorAll('ytcp-media-timestamp-input input[type="text"], .ytcp-media-timestamp-input input[type="text"]'));
+        if (rowInputs.length >= 2) {
+          const startInput = rowInputs.find((input) => /start/i.test(input.getAttribute('aria-label') || '')) || rowInputs[0];
+          const endInput = rowInputs.find((input) => /end/i.test(input.getAttribute('aria-label') || '')) || rowInputs[1];
+          return { startInput, endInput };
+        }
+      }
+    }
+
+    // 2) Find the row whose inputs are still at default (0) values
+    const cutRows = this.getCutRows(root);
+
+    for (const row of cutRows) {
+      const rowInputs = Array.from(row.querySelectorAll('ytcp-media-timestamp-input input[type="text"], .ytcp-media-timestamp-input input[type="text"]'));
+      if (rowInputs.length >= 2) {
+        const values = rowInputs.map((input) => (input.value || '').trim());
+        const looksZero = values.every((val) => this.isZeroTimecode(val));
+        if (looksZero) {
+          const startInput = rowInputs.find((input) => /start/i.test(input.getAttribute('aria-label') || '')) || rowInputs[0];
+          const endInput = rowInputs.find((input) => /end/i.test(input.getAttribute('aria-label') || '')) || rowInputs[1];
+          return { startInput, endInput };
+        }
+      }
+    }
+
+    // 3) Fallback: last cut row inputs
+    return this.getLastCutTimeInputs(root);
+  }
+
+  getLastCutTimeInputs(panelRoot) {
+    const root = panelRoot || document;
+    // Prefer inputs within the last cut row to avoid picking unrelated timestamp inputs
+    const cutRows = this.getCutRows(root);
 
     if (cutRows.length > 0) {
       const lastRow = cutRows[cutRows.length - 1];
@@ -1144,29 +1447,73 @@ class YouTubeAutoCutter {
       }
     }
 
-    // Fallback: last 2 timestamp inputs on page
-    const timestampInputs = Array.from(document.querySelectorAll('ytcp-media-timestamp-input input[type="text"], .ytcp-media-timestamp-input input[type="text"]'));
-
-    if (timestampInputs.length < 2) {
-      console.warn('Not enough timestamp inputs found:', timestampInputs.length);
-      return { startInput: null, endInput: null };
-    }
-
-    const startInput = timestampInputs[timestampInputs.length - 2];
-    const endInput = timestampInputs[timestampInputs.length - 1];
-
-    console.log('Found timestamp inputs:', {
-      startAria: startInput?.getAttribute('aria-label'),
-      endAria: endInput?.getAttribute('aria-label'),
-      startVisible: startInput?.offsetParent !== null,
-      endVisible: endInput?.offsetParent !== null
-    });
-
-    return { startInput, endInput };
+    console.warn('No cut rows found in panel root.');
+    return { startInput: null, endInput: null };
   }
 
-  getAllTimestampInputs() {
-    return Array.from(document.querySelectorAll('ytcp-media-timestamp-input input[type="text"], .ytcp-media-timestamp-input input[type="text"]'));
+  getAllTimestampInputs(panelRoot) {
+    const root = panelRoot || document;
+    return Array.from(root.querySelectorAll('ytcp-media-timestamp-input input[type="text"], .ytcp-media-timestamp-input input[type="text"]'));
+  }
+
+  getCutRows(panelRoot) {
+    const root = panelRoot || document;
+    const listRoot = this.getCutListRoot(root);
+    const rows = Array.from(listRoot.querySelectorAll('[role="listitem"]'));
+    const candidates = rows.filter((row) => row.querySelectorAll('ytcp-media-timestamp-input input[type="text"], .ytcp-media-timestamp-input input[type="text"]').length >= 2);
+    if (candidates.length === 0) return [];
+
+    const withControls = candidates.filter((row) => {
+      return !!row.querySelector('button[aria-label*="delete" i], button[aria-label*="remove" i], button[aria-label*="cut" i]');
+    });
+    if (withControls.length > 0) return withControls;
+
+    const withLabels = candidates.filter((row) => {
+      const inputs = Array.from(row.querySelectorAll('ytcp-media-timestamp-input input[type="text"], .ytcp-media-timestamp-input input[type="text"]'));
+      return inputs.some((input) => this.inputHasStartEndLabel(input));
+    });
+    if (withLabels.length > 0) return withLabels;
+
+    return candidates;
+  }
+
+  getCutListRoot(panelRoot) {
+    const root = panelRoot || document;
+    const rows = Array.from(root.querySelectorAll('[role="listitem"]'));
+    if (rows.length === 0) return root;
+
+    const parentCounts = new Map();
+    for (const row of rows) {
+      const inputs = row.querySelectorAll('ytcp-media-timestamp-input input[type="text"], .ytcp-media-timestamp-input input[type="text"]');
+      if (inputs.length < 2) continue;
+      const parent = row.parentElement;
+      if (!parent) continue;
+      const count = parentCounts.get(parent) || 0;
+      parentCounts.set(parent, count + 1);
+    }
+
+    let bestParent = null;
+    let bestCount = 0;
+    for (const [parent, count] of parentCounts.entries()) {
+      if (count > bestCount) {
+        bestCount = count;
+        bestParent = parent;
+      }
+    }
+
+    return bestParent || root;
+  }
+
+  inputHasStartEndLabel(input) {
+    const aria = (input.getAttribute('aria-label') || '').toLowerCase();
+    const placeholder = (input.getAttribute('placeholder') || '').toLowerCase();
+    return aria.includes('start') || aria.includes('end') || placeholder.includes('start') || placeholder.includes('end');
+  }
+
+  isZeroTimecode(value) {
+    const normalized = (value || '').trim();
+    if (!normalized) return true;
+    return /^0+:0+(:0+)?(:0+)?(\.0+)?$/i.test(normalized);
   }
 
   setInputValue(input, value) {
@@ -1179,6 +1526,55 @@ class YouTubeAutoCutter {
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(new Event('change', { bubbles: true }));
     input.dispatchEvent(new Event('blur', { bubbles: true }));
+  }
+
+  async setTimecodeWithRetry(input, value, label) {
+    const maxAttempts = 4;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        input.focus();
+        input.click();
+      } catch (e) {
+        // ignore focus errors
+      }
+
+      await this.typeTimecode(input, value);
+      await this.sleep(120 + attempt * 60);
+
+      const current = (input.value || '').trim();
+      if (current && !this.isZeroTimecode(current)) {
+        return;
+      }
+      console.warn(`Retrying ${label} timecode set (attempt ${attempt})`, { value, current });
+    }
+  }
+
+  async typeTimecode(input, value) {
+    // Clear existing value
+    input.focus();
+    try {
+      input.setSelectionRange(0, input.value.length);
+    } catch (e) {
+      // ignore selection errors
+    }
+    this.setInputValue(input, '');
+    await this.sleep(20);
+
+    // Type value character by character to trigger internal mask logic
+    let current = '';
+    for (const ch of value) {
+      current += ch;
+      this.setInputValue(input, current);
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: ch, bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent('keypress', { key: ch, bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent('keyup', { key: ch, bubbles: true }));
+      await this.sleep(10);
+    }
+
+    // Commit value
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keypress', { key: 'Enter', code: 'Enter', bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', bubbles: true }));
   }
 
   formatTimecode(seconds) {
@@ -1194,12 +1590,84 @@ class YouTubeAutoCutter {
     return `${hours}:${mm}:${ss}:${ff}`;
   }
 
+  addFramesToTimecode(timecode, framesToAdd) {
+    // Parse H:MM:SS:FF format and add frames
+    const parts = timecode.split(':');
+    let hours = parseInt(parts[0], 10);
+    let minutes = parseInt(parts[1], 10);
+    let seconds = parseInt(parts[2], 10);
+    let frames = parseInt(parts[3], 10);
+    
+    const fps = 60;
+    frames += framesToAdd;
+    
+    // Handle frame overflow
+    if (frames >= fps) {
+      seconds += Math.floor(frames / fps);
+      frames = frames % fps;
+    }
+    
+    // Handle second overflow
+    if (seconds >= 60) {
+      minutes += Math.floor(seconds / 60);
+      seconds = seconds % 60;
+    }
+    
+    // Handle minute overflow
+    if (minutes >= 60) {
+      hours += Math.floor(minutes / 60);
+      minutes = minutes % 60;
+    }
+    
+    const mm = String(minutes).padStart(2, '0');
+    const ss = String(seconds).padStart(2, '0');
+    const ff = String(frames).padStart(2, '0');
+    return `${hours}:${mm}:${ss}:${ff}`;
+  }
+
+  parseTimecodeToSeconds(timecode) {
+    const fps = 60;
+    const parts = (timecode || '').trim().split(':').map((p) => p.trim()).filter(Boolean);
+    if (parts.length < 2) return null;
+    while (parts.length < 4) parts.unshift('0');
+    const [hh, mm, ss, ff] = parts.map((p) => parseInt(p, 10) || 0);
+    return hh * 3600 + mm * 60 + ss + (ff / fps);
+  }
+
+  async verifyTimecodePair(startInput, endInput, expectedStart, expectedEnd) {
+    await this.sleep(120);
+    const startVal = (startInput.value || '').trim();
+    const endVal = (endInput.value || '').trim();
+    const startSec = this.parseTimecodeToSeconds(startVal);
+    const endSec = this.parseTimecodeToSeconds(endVal);
+    if (startSec === null || endSec === null) return false;
+    const fps = 60;
+    const tol = 1 / fps + 0.0001;
+    const startOk = Math.abs(startSec - expectedStart) <= tol;
+    const endOk = Math.abs(endSec - expectedEnd) <= tol;
+    return startOk && endOk;
+  }
+
   sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
+  clickOutsideInputs() {
+    const target = document.querySelector('ytcp-app') || document.body;
+    if (target) {
+      target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      target.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    }
+  }
+
   ensurePageBridgeLoaded() {
     return new Promise((resolve, reject) => {
+      if (!window.chrome?.runtime?.getURL) {
+        reject(new Error('Extension runtime unavailable. Refresh the page or reload the extension.'));
+        return;
+      }
+
       const existing = document.getElementById('ytac-page-bridge');
       if (existing) {
         resolve();
