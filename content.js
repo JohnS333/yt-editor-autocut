@@ -11,6 +11,7 @@ class YouTubeAutoCutter {
     };
     this.controlPanel = null;
     this.isPausingCuts = false;
+    this.resumeFromIndex = null; // Track where to resume from
     this.init();
   }
 
@@ -63,6 +64,12 @@ class YouTubeAutoCutter {
             <label style="display: block; margin-bottom: 3px; font-size: 11px;">Min Silence (s):</label>
             <input type="number" id="duration-input" value="${this.settings.minSilenceDuration}" 
                    step="0.1" style="width: 100%; padding: 5px; background: #0a0a0a; border: 1px solid #3ea6ff; 
+                          color: #fff; border-radius: 4px; font-size: 12px;" />
+          </div>
+          <div style="margin-bottom: 8px;">
+            <label style="display: block; margin-bottom: 3px; font-size: 11px;">Padding (s):</label>
+            <input type="number" id="padding-input" value="${this.settings.padding}" 
+                   step="0.05" min="0" max="1" style="width: 100%; padding: 5px; background: #0a0a0a; border: 1px solid #3ea6ff; 
                           color: #fff; border-radius: 4px; font-size: 12px;" />
           </div>
           <input type="file" id="audio-file-input" accept="audio/*" style="display: none;" />
@@ -769,21 +776,33 @@ class YouTubeAutoCutter {
 
       console.log('✓ Cuts applied:', result);
 
-      this.updateStatus(`✓ Applied ${this.silentSections.length} cuts`);
-      
-      this.showCutDataPopup({
-        cuts: this.silentSections,
-        segments: videoSegments,
-        settings: this.settings,
-        videoId: videoId
-      });
+      // Don't show success message if we paused
+      if (!this.isPausingCuts) {
+        const actualCutsApplied = result?.cuts || this.silentSections.length;
+        this.updateStatus(`✓ Applied ${actualCutsApplied} cuts`);
+        
+        this.showCutDataPopup({
+          cuts: this.silentSections,
+          segments: videoSegments,
+          settings: this.settings,
+          videoId: videoId
+        });
 
-      alert(`Success! Applied ${this.silentSections.length} cuts.\n\nRefresh the page to see the updated timeline.`);
+        alert(`Success! Applied ${actualCutsApplied} cuts.\n\nRefresh the page to see the updated timeline.`);
+      }
 
     } catch (error) {
       console.error('Error applying cuts:', error);
-      this.updateStatus(`Error: ${error.message}`);
-      alert(`Failed: ${error.message}`);
+      this.updateStatus(`Error: ${error.message}. Click "Continue" to retry.`);
+      
+      // Show continue button instead of just alerting
+      this.showContinueButton();
+      
+      // Store that we had an error and need to continue
+      if (error.message.includes('New Cut button')) {
+        // Likely tabbed out - offer to continue
+        console.warn('New Cut button not found - user may have tabbed out. Offering continue option.');
+      }
     } finally {
       document.getElementById('apply-cuts-btn').disabled = false;
       document.getElementById('apply-cuts-btn').style.display = 'block';
@@ -802,6 +821,82 @@ class YouTubeAutoCutter {
       pauseBtn.textContent = '⏸ Pausing...';
     }
     this.updateStatus('Pausing cut application...');
+    // Show continue button after pausing
+    setTimeout(() => this.showContinueButton(), 500);
+  }
+
+  showContinueButton() {
+    const statusMsg = document.getElementById('status-message');
+    if (!statusMsg) return;
+
+    // Create or update continue button
+    let continueBtn = document.getElementById('continue-cuts-btn');
+    if (!continueBtn) {
+      continueBtn = document.createElement('button');
+      continueBtn.id = 'continue-cuts-btn';
+      continueBtn.textContent = '▶️ Continue Applying Cuts';
+      continueBtn.style.cssText = `
+        width: 100%; 
+        padding: 10px; 
+        background: #4CAF50; 
+        border: none; 
+        color: #fff; 
+        border-radius: 4px; 
+        cursor: pointer; 
+        font-weight: bold; 
+        margin-bottom: 10px;
+      `;
+      continueBtn.addEventListener('click', () => this.continueCutApplication());
+      
+      // Insert after status message
+      statusMsg.parentElement.insertBefore(continueBtn, statusMsg.nextSibling);
+    }
+    continueBtn.style.display = 'block';
+  }
+
+  async continueCutApplication() {
+    const continueBtn = document.getElementById('continue-cuts-btn');
+    if (continueBtn) {
+      continueBtn.disabled = true;
+      continueBtn.textContent = '⏳ Resuming...';
+    }
+
+    // Delete the last incomplete cut using the cancel button
+    const cancelBtn = document.getElementById('cancel-cut-button');
+    if (cancelBtn && cancelBtn.offsetParent !== null) {
+      console.log('Clicking cancel button to delete incomplete cut');
+      this.clickApproveButton(cancelBtn); // Use the same click method as approve button
+      await this.sleep(500); // Wait for UI to update after deletion
+      console.log('Deleted incomplete last cut before resuming');
+    }
+
+    // Wait for the UI to fully update
+    await this.sleep(300);
+
+    // Reset pause flag
+    this.isPausingCuts = false;
+    
+    // Re-enable pause button
+    const pauseBtn = document.getElementById('pause-cuts-btn');
+    if (pauseBtn) {
+      pauseBtn.disabled = false;
+      pauseBtn.textContent = '⏸ Pause Applying Cuts';
+      pauseBtn.style.display = 'block';
+    }
+
+    // Hide continue button
+    if (continueBtn) {
+      continueBtn.style.display = 'none';
+    }
+
+    // Resume cut application from where we left off
+    try {
+      await this.applyCutsViaUi();
+    } catch (error) {
+      console.error('Error resuming cuts:', error);
+      this.updateStatus(`Error resuming: ${error.message}`);
+      this.showContinueButton();
+    }
   }
 
   showCutDataPopup(data) {
@@ -1021,21 +1116,41 @@ class YouTubeAutoCutter {
   }
 
   async applyCutsViaUi() {
-    const newCutButton = this.findNewCutButton();
+    let newCutButton = this.findNewCutButton();
+    
+    // If new cut button not found, try to cancel the current incomplete cut first
+    if (!newCutButton) {
+      const cancelBtn = document.getElementById('cancel-cut-button');
+      if (cancelBtn && cancelBtn.offsetParent !== null) {
+        console.log('New Cut button not found. Clicking cancel to exit current cut...');
+        this.clickApproveButton(cancelBtn);
+        await this.sleep(500);
+        
+        // Try finding the button again after canceling
+        newCutButton = this.findNewCutButton();
+      }
+    }
+    
+    // If still not found, throw error
     if (!newCutButton) {
       throw new Error('New Cut button not found. Make sure you are in Trim & Cut mode.');
     }
 
     const targetCutCount = this.silentSections.length;
     let addedCuts = 0;
+    let startIndex = this.resumeFromIndex || 0; // Resume from saved index if available
 
-    // Click New Cut to start the first cut
-    newCutButton.click();
-    await this.sleep(400);
+    // Click New Cut to start the first cut (unless resuming)
+    if (startIndex === 0) {
+      newCutButton.click();
+      await this.sleep(400);
+    }
 
-    for (let i = 0; i < targetCutCount; i++) {
+    for (let i = startIndex; i < targetCutCount; i++) {
       if (this.isPausingCuts) {
-        this.updateStatus(`⏸ Paused at cut ${i}/${targetCutCount}`);
+        this.updateStatus(`⏸ Paused at cut ${i}/${targetCutCount}. Click "Continue" to resume.`);
+        this.resumeFromIndex = i;
+        this.showContinueButton();
         break;
       }
 
@@ -1107,11 +1222,11 @@ class YouTubeAutoCutter {
       
       // Set start time
       this.setInputValueDirect(startInput, startTimecode);
-      await this.sleep(200);
+      await this.sleep(20);
       
       // Set end time  
       this.setInputValueDirect(endInput, endTimecode);
-      await this.sleep(200);
+      await this.sleep(20);
       
       // Find and click the checkmark button to confirm the cut
       const checkmarkButton = this.findCheckmarkButton(endInput);
@@ -1129,7 +1244,7 @@ class YouTubeAutoCutter {
       if (checkmarkButton) {
         console.log(`Found approve-cut-button, clicking it...`);
         this.clickApproveButton(checkmarkButton);
-        await this.sleep(600);
+        await this.sleep(100);
         console.log(`✓ Clicked checkmark button for cut ${i + 1}`);
       } else {
         console.warn(`Checkmark button (approve-cut-button) NOT found for cut ${i + 1}!`);
@@ -1139,7 +1254,7 @@ class YouTubeAutoCutter {
       }
       
       // Wait for cut to be committed before moving playhead
-      await this.sleep(500);
+      await this.sleep(50);
       
       // Move playhead to the start of the NEXT cut so "New Cut" becomes enabled
       // The playhead is a standalone ytcp-media-timestamp-input (not part of a cut row)
@@ -1149,13 +1264,13 @@ class YouTubeAutoCutter {
         const nextSection = this.silentSections[i + 1];
         const nextStartTimecode = this.formatTimecode(nextSection.start);
         this.setInputValueDirect(playheadInput, nextStartTimecode);
-        await this.sleep(500);
+        await this.sleep(50);
         console.log(`✓ Moved playhead to ${nextStartTimecode} (start of next cut)`);
       } else if (playheadInput && i + 1 === targetCutCount) {
         // Last cut - move playhead to end of this cut
         const playheadTimecode = this.addFramesToTimecode(endTimecode, 1);
         this.setInputValueDirect(playheadInput, playheadTimecode);
-        await this.sleep(500);
+        await this.sleep(50);
         console.log(`✓ Moved playhead to ${playheadTimecode} (end of final cut)`);
       }
       
@@ -1168,11 +1283,16 @@ class YouTubeAutoCutter {
       }
       console.log(`Found button with id="${newCutBtn.id}" and aria-label="${newCutBtn.getAttribute('aria-label')}"`);
       newCutBtn.click();
-      await this.sleep(600);
+      await this.sleep(100);
       
       addedCuts++;
       this.updateStatus(`Applied cut ${addedCuts}/${targetCutCount}`);
       console.log(`✓✓✓ Cut ${addedCuts}/${targetCutCount} complete: ${section.start}s - ${section.end}s\n`);
+      
+      // Periodically clean up hidden DOM elements to prevent memory leaks
+      if (addedCuts % 25 === 0) {
+        this.cleanupHiddenElements();
+      }
     }
 
     if (this.isPausingCuts) {
@@ -1310,6 +1430,49 @@ class YouTubeAutoCutter {
     }
     
     return null;
+  }
+
+  cleanupHiddenElements() {
+    // Remove old hidden approve-cut-buttons to prevent memory leaks
+    const allButtons = document.querySelectorAll('#approve-cut-button');
+    
+    // Keep only the last (current) button, remove all others
+    if (allButtons.length > 1) {
+      for (let i = 0; i < allButtons.length - 1; i++) {
+        const btn = allButtons[i];
+        if (btn.parentElement) {
+          btn.parentElement.removeChild(btn);
+        }
+      }
+      console.log(`Cleaned up ${allButtons.length - 1} hidden approve-cut-buttons`);
+    }
+    
+    // Also try to clear any hidden ytcp-media-timestamp-input elements
+    const allInputs = document.querySelectorAll('ytcp-media-timestamp-input');
+    let hiddenCount = 0;
+    allInputs.forEach(input => {
+      if (input.offsetParent === null && input.parentElement) {
+        // Only remove if it's truly not visible and not the playhead
+        const parent = input.parentElement?.parentElement;
+        if (parent && !parent.hasAttribute('data-keep')) {
+          try {
+            input.parentElement.removeChild(input);
+            hiddenCount++;
+          } catch (e) {
+            // Ignore removal errors
+          }
+        }
+      }
+    });
+    if (hiddenCount > 0) {
+      console.log(`Cleaned up ${hiddenCount} hidden timestamp inputs`);
+    }
+    
+    // Force garbage collection suggestion (browsers may ignore this)
+    if (window.gc) {
+      window.gc();
+      console.log('Garbage collection triggered');
+    }
   }
 
   clickApproveButton(button) {
