@@ -5,9 +5,9 @@ class YouTubeAutoCutter {
   constructor() {
     this.silentSections = [];
     this.settings = {
-      volumeThreshold: -40,
-      minSilenceDuration: 0.5,
-      padding: 0.1
+      volumeThreshold: -49,
+      minSilenceDuration: 1.5,
+      padding: 0.5
     };
     this.controlPanel = null;
     this.isPausingCuts = false;
@@ -84,7 +84,7 @@ class YouTubeAutoCutter {
           <div style="font-size: 11px; color: #aaa; margin-bottom: 8px;">Step 3: Apply Cuts</div>
           
           <div style="margin-bottom: 8px;">
-            <label style="display: block; margin-bottom: 3px; font-size: 11px;">Paste JSON from Step 2:</label>
+            <label style="display: block; margin-bottom: 3px; font-size: 11px;">Optionally Paste JSON Input:</label>
             <textarea id="json-paste-input" placeholder="Paste JSON output here..." 
                       style="width: 100%; padding: 5px; background: #0a0a0a; border: 1px solid #3ea6ff; 
                              color: #fff; border-radius: 4px; font-size: 10px; resize: vertical; height: 60px;"></textarea>
@@ -134,6 +134,23 @@ class YouTubeAutoCutter {
     document.getElementById('duration-input').addEventListener('change', (e) => {
       this.settings.minSilenceDuration = parseFloat(e.target.value);
       chrome.storage.sync.set({ minSilenceDuration: this.settings.minSilenceDuration });
+    });
+
+    // Detect when user tabs out and auto-pause
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && !this.isPausingCuts) {
+        // Tab became inactive - auto-pause cuts
+        console.log('⚠️ Tab became inactive - auto-pausing cuts');
+        this.pauseApplyingCuts();
+      }
+    });
+
+    window.addEventListener('blur', () => {
+      if (!this.isPausingCuts) {
+        // Window lost focus - auto-pause cuts
+        console.log('⚠️ Window lost focus - auto-pausing cuts');
+        this.pauseApplyingCuts();
+      }
     });
   }
 
@@ -679,7 +696,7 @@ class YouTubeAutoCutter {
     }
 
     this.isPausingCuts = false;
-    this.updateStatus('Applying cuts...');
+    this.updateStatus('Applying cuts... DO NOT CLICK ON THE TIMELINE!');
     document.getElementById('apply-cuts-btn').disabled = true;
     document.getElementById('apply-cuts-btn').style.display = 'none';
     
@@ -1246,7 +1263,7 @@ class YouTubeAutoCutter {
       
       if (!startInput || !endInput) {
         console.error('Could not find inputs. All inputs:', inputArray.map(i => i.getAttribute('aria-label')));
-        throw new Error(`Cut ${i + 1}: Could not find start/end time inputs.`);
+        throw new Error(`Cut ${i + 1}: Could not find start/end time inputs. Try clicking on New Cut`);
       }
 
       console.log(`Cut ${i + 1}: Setting ${startTimecode} - ${endTimecode}`);
@@ -1317,7 +1334,7 @@ class YouTubeAutoCutter {
       await this.sleep(100);
       
       addedCuts++;
-      this.updateStatus(`Applied cut ${addedCuts}/${targetCutCount}`);
+      this.updateStatus(`Applied cut ${addedCuts}/${targetCutCount} - DO NOT CLICK ON THE TIMELINE!`);
       console.log(`✓✓✓ Cut ${addedCuts}/${targetCutCount} complete: ${section.start}s - ${section.end}s\n`);
       
       // Periodically clean up hidden DOM elements to prevent memory leaks
