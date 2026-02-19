@@ -41,14 +41,17 @@ class YouTubeAutoCutter {
       <div id="autocutter-main-panel" style="position: fixed; top: 100px; right: 20px; background: #282828; border: 2px solid #3ea6ff; 
                   border-radius: 8px; padding: 15px; z-index: 10000; font-family: 'Roboto', sans-serif; 
                   color: #fff; width: 280px; box-shadow: 0 4px 12px rgba(0,0,0,0.5);">
-        <h3 style="margin: 0 0 15px 0; font-size: 16px; color: #3ea6ff;">🎬 Auto-Cutter Workflow</h3>
+        <h3 style="margin: 0 0 15px 0; font-size: 16px; color: #3ea6ff;">Auto-Cutter Workflow</h3>
         
         <div style="margin-bottom: 15px; padding: 10px; background: #181818; border-radius: 4px;">
           <div style="font-size: 11px; color: #aaa; margin-bottom: 8px;">Step 1: Download Audio</div>
           <button id="download-audio-btn" style="width: 100%; padding: 8px; background: #3ea6ff; border: none; 
                                           color: #fff; border-radius: 4px; cursor: pointer; font-weight: bold; 
-                                          font-size: 12px;">
-            📥 Download Video Audio
+                                          font-size: 12px; display: flex; align-items: center; justify-content: center; gap: 6px;">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 2v12m-5-5l5 5 5-5M2 20h20"/>
+            </svg>
+            Download Video Audio
           </button>
         </div>
         
@@ -75,8 +78,11 @@ class YouTubeAutoCutter {
           <input type="file" id="audio-file-input" accept="audio/*" style="display: none;" />
           <button id="analyze-audio-btn" style="width: 100%; padding: 8px; background: #3ea6ff; border: none; 
                                           color: #fff; border-radius: 4px; cursor: pointer; font-weight: bold; 
-                                          font-size: 12px;">
-            🔍 Analyze Audio File
+                                          font-size: 12px; display: flex; align-items: center; justify-content: center; gap: 6px;">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
+            </svg>
+            Analyze Audio File
           </button>
         </div>
         
@@ -84,27 +90,36 @@ class YouTubeAutoCutter {
           <div style="font-size: 11px; color: #aaa; margin-bottom: 8px;">Step 3: Apply Cuts</div>
           
           <div style="margin-bottom: 8px;">
-            <label style="display: block; margin-bottom: 3px; font-size: 11px;">Optionally Paste JSON Input:</label>
+            <label style="display: block; margin-bottom: 3px; font-size: 11px;">Optionally Paste JSON as Input:</label>
             <textarea id="json-paste-input" placeholder="Paste JSON output here..." 
                       style="width: 100%; padding: 5px; background: #0a0a0a; border: 1px solid #3ea6ff; 
                              color: #fff; border-radius: 4px; font-size: 10px; resize: vertical; height: 60px;"></textarea>
             <button id="load-json-btn" style="width: 100%; padding: 6px; background: #555; border: none; 
                                              color: #fff; border-radius: 4px; cursor: pointer; 
-                                             font-size: 11px; margin-top: 4px;">
-              📥 Load Cuts from JSON
+                                             font-size: 11px; margin-top: 4px; display: flex; align-items: center; justify-content: center; gap: 6px;">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M12 2v12m-5-5l5 5 5-5M2 20h20"/>
+              </svg>
+              Load Cuts from JSON
             </button>
           </div>
           
           <button id="apply-cuts-btn" style="width: 100%; padding: 10px; background: #065fd4; border: none; 
                                              color: #fff; border-radius: 4px; cursor: pointer; font-weight: bold; 
-                                             margin-bottom: 10px;" disabled>
+                                             margin-bottom: 10px; display: flex; align-items: center; justify-content: center; gap: 6px;" disabled>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M8 5v14l11-7z"/>
+            </svg>
             Apply Cuts (<span id="cut-count">0</span>)
           </button>
         
         <button id="pause-cuts-btn" style="width: 100%; padding: 10px; background: #ff9800; border: none; 
                                            color: #fff; border-radius: 4px; cursor: pointer; font-weight: bold; 
-                                           margin-bottom: 10px; display: none;">
-          ⏸ Pause Applying Cuts
+                                           margin-bottom: 10px; display: none; display: flex; align-items: center; justify-content: center; gap: 6px;">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>
+          </svg>
+          Pause Applying Cuts
         </button>
         
         <div id="status-message" style="font-size: 11px; color: #aaa; margin-top: 10px; min-height: 20px;"></div>

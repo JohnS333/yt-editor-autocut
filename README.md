@@ -12,6 +12,7 @@ A Chrome/Edge browser extension that automates the entire workflow for cutting s
 - **Step 3: Apply Cuts** - UI automation applies cuts directly in YouTube Studio with:
   - Pause/Resume functionality (handles 100+ cuts)
   - Auto-pause on tab-out detection
+  - Memory cleanup to prevent browser crashes
   - Real-time status updates
   - Automatic navigation to Trim & Cut screen
 - **Cut Data Export**: View, copy, and download cut data as JSON
@@ -23,7 +24,6 @@ A Chrome/Edge browser extension that automates the entire workflow for cutting s
 - Google Chrome or Microsoft Edge browser (Manifest V3)
 - YouTube Studio access
 - Videos uploaded to your YouTube channel
-- yt-dlp
 - FFmpeg installed (optional, for audio download fallback)
 
 ## 🚀 Installation
@@ -72,15 +72,15 @@ A Chrome/Edge browser extension that automates the entire workflow for cutting s
 
 #### **Step 3: Apply Cuts**
 1. Load the cuts from Step 2:
-   - Optionally Paste Cuts in JSON format.
+   - Paste the JSON output into the "Paste JSON from Step 2" field
    - Click **"📥 Load Cuts from JSON"**
 2. Click **"Apply Cuts (X)"** where X is the number of cuts detected
 3. Extension automatically navigates to Trim & Cut screen if needed
 4. Cuts are applied via UI automation with real-time progress
-5. **⚠️ Warning**: Do NOT click on the timeline while cuts are applying. It can cause incorrect cuts.
+5. **⚠️ Warning**: Do NOT click on the timeline while cuts are applying
 6. Pause at any time with **"⏸ Pause Applying Cuts"** button
 7. Resume later with **"▶️ Continue Applying Cuts"** button
-8. After completion. Click Save.
+8. After completion, refresh the page to see the updated timeline
 
 ### Settings Explained
 
@@ -102,7 +102,7 @@ A Chrome/Edge browser extension that automates the entire workflow for cutting s
 #### Padding (seconds)
 - **Default**: 0.5 seconds
 - **Range**: 0.0 to 1.0 seconds
-- **Purpose**: Adds buffer time before/after detected silence to avoid cutting into speech/starts of words. More natural.
+- **Purpose**: Adds buffer time before/after detected silence to avoid cutting into speech
 - **Tip**: Increase if cuts are too close to actual audio
 
 ## 🛠️ Technical Details
